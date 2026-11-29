@@ -177,7 +177,7 @@ td.num, th.num { display: table-cell; }
   body > *:not(#printArea) { display: none !important; }
   #printArea { display: block; font-size: 11px; line-height: 1.5; color: #000; }
   #printArea .num { direction: ltr; unicode-bidi: isolate; display: inline-block; }
-  #printArea td.num { display: table-cell; text-align: center; }
+  #printArea td.num { display: table-cell; text-align: center; white-space: nowrap; }
   .p-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-bottom: 8px; border-bottom: 2.5px solid #0f766e; }
   .p-company { font-size: 13px; font-weight: 700; color: #0f766e; }
   .p-head h1 { margin: 2px 0 2px; font-size: 18px; }
@@ -190,7 +190,23 @@ td.num, th.num { display: table-cell; }
   #printArea th { background: #e6f2f0 !important; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   #printArea thead { display: table-header-group; }
   #printArea tr { break-inside: avoid; }
+  .p-chip { display: inline-block; white-space: nowrap; padding: 0 5px; margin: 1px 0; border-radius: 4px; border: 1px solid #bbb; font-size: 10px; }
+  .p-chip.in { border-color: #16a34a; color: #15803d; }
+  .p-chip.out { border-color: #ea580c; color: #c2410c; }
+  #printArea td.p-prints { line-height: 1.9; }
   .p-foot { display: flex; justify-content: space-between; gap: 40px; margin-top: 34px; break-inside: avoid; }
   .p-foot > div { width: 34%; }
   .p-foot i { display: block; margin-top: 30px; border-top: 1px solid #000; }
 }
+
+/* ───── prints: one row per employee per day ───── */
+.pchips { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 2px; }
+.pchip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 7px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--ok-bg); color: var(--ok); }
+.pchip.out { background: #ffedd5; color: #c2410c; }
+.pchip i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+@media (prefers-color-scheme: dark) { .pchip.out { background: #3b2410; color: #fb923c; } }
+.day-row { align-items: flex-start; }
+.day-row .meta .s { white-space: normal; }
+.day-total { flex: none; display: flex; flex-direction: column; align-items: flex-end; text-align: end; gap: 2px; }
+.day-total b { font-size: 15px; }
+.notice.info { background: var(--info-bg); color: var(--info); }

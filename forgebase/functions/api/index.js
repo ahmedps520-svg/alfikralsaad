@@ -91,6 +91,41 @@ async function pool(items, limit, fn) {
   }));
   return out;
 }
+// Sends an email through ForgeBase's email API (the key is the EMAIL_API_KEY project secret).
+// Returns the delivery status: stored_locally, accepted, delivered, ... (see ForgeBase docs).
+async function sendEmail(env, { to, subject, text, html }) {
+  if (!env.EMAIL_API_KEY) throw new Fail('email_failed', 500);
+  const res = await fetch(`${new URL(env.FORGEBASE_URL).origin}/api/v1/emails`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${env.EMAIL_API_KEY}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ to, subject, text, html }),
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) { console.error('email failed', res.status, JSON.stringify(d).slice(0, 300)); throw new Fail('email_failed', 502); }
+  return d.status || (d.recipients && d.recipients[0] && d.recipients[0].status) || 'queued';
+}
+// a****n@example.com
+function maskEmail(e) {
+  const [u, d] = String(e || '').split('@');
+  if (!d) return '';
+  return (u.length <= 2 ? u[0] + '*' : u[0] + '*'.repeat(Math.min(6, u.length - 2)) + u[u.length - 1]) + '@' + d;
+}
+const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function codeEmail(s, code, minutes) {
+  const company = s.company_name || 'الفكر الصاعد';
+  const text = `${company}\n\nرمز استرداد كلمة مرور لوحة التحكم: ${code}\nصالح لمدة ${minutes} دقائق، ولمرة واحدة فقط.\nإذا لم تطلب هذا الرمز فتجاهل هذه الرسالة، ولن يتغير شيء.\n\n—\n\nDashboard password recovery code: ${code}\nValid for ${minutes} minutes, once.\nIf you did not ask for it, ignore this email and nothing will change.`;
+  const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;max-width:460px;margin:auto;padding:24px;border:1px solid #e3ebe9;border-radius:16px;color:#10201e">
+<p style="margin:0 0 4px;color:#0f766e;font-weight:bold">${escHtml(company)}</p>
+<h2 style="margin:0 0 16px;font-size:18px">رمز استرداد كلمة المرور</h2>
+<p style="margin:0 0 8px">استخدم هذا الرمز لاختيار كلمة مرور جديدة للوحة التحكم:</p>
+<p dir="ltr" style="margin:16px 0;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#0f766e">${code}</p>
+<p style="margin:0 0 8px;color:#62746f;font-size:13px">صالح لمدة ${minutes} دقائق ولمرة واحدة فقط. إذا لم تطلب هذا الرمز فتجاهل الرسالة، ولن يتغير شيء.</p>
+<hr style="border:0;border-top:1px solid #e3ebe9;margin:16px 0">
+<p dir="ltr" style="margin:0;color:#62746f;font-size:12px;text-align:left">Dashboard password recovery code: <b>${code}</b> (valid for ${minutes} minutes, once). If you did not ask for it, ignore this email.</p>
+</div>`;
+  return { subject: `${code} — رمز استرداد كلمة المرور | ${company}`, text, html };
+}
+
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newRecoveryCode() {
   const b = crypto.getRandomValues(new Uint8Array(12));
@@ -477,6 +512,59 @@ const actions = {
     return { ok: true, recovery_code: next };
   },
 
+  // Forgot password, step 1: emails a 6-digit code to the company email (valid 10 minutes).
+  async admin_forgot_send(db, a) {
+    await checkRate(db, 'admin_forgot', 4, 15 * 60e3);
+    const s = await settings(db, true);
+    await recordFail(db, 'admin_forgot'); // every request counts toward the limit
+    if (!sameUser(a.p_username, s.admin_username)) throw new Fail('invalid_recovery', 401);
+    if (!s.company_email) throw new Fail('no_company_email');
+    const code = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
+    await db.update('settings', 'id=eq.1', {
+      email_code_hash: await hashSecret(code), email_code_expires: addMs(10 * 60e3), email_code_tries: 0,
+    });
+    settingsCache = null;
+    const status = await sendEmail(db.env, { to: s.company_email, ...codeEmail(s, code, 10) });
+    return { ok: true, email: maskEmail(s.company_email), delivery: status };
+  },
+
+  // Forgot password, step 2: the emailed code sets a new password (5 tries per code).
+  async admin_forgot_reset(db, a) {
+    await checkRate(db, 'admin_recover', 8, 30 * 60e3);
+    const s = await settings(db, true);
+    const code = digits(a.p_code);
+    const live = s.email_code_hash && s.email_code_expires > nowIso() && Number(s.email_code_tries || 0) < 5;
+    if (!live) throw new Fail('code_expired');
+    if (!sameUser(a.p_username, s.admin_username) || code.length !== 6 || !(await verifySecret(code, s.email_code_hash))) {
+      await db.update('settings', 'id=eq.1', { email_code_tries: Number(s.email_code_tries || 0) + 1 });
+      settingsCache = null;
+      await recordFail(db, 'admin_recover');
+      throw new Fail('invalid_recovery', 401);
+    }
+    const pass = String(a.p_new_password || '');
+    if (pass.length < 6) throw new Fail('weak_password');
+    await db.update('settings', 'id=eq.1', { admin_pass_hash: await hashSecret(pass), email_code_hash: null, email_code_expires: null, email_code_tries: 0 });
+    settingsCache = null;
+    await Promise.all([db.remove('sessions', 'kind=eq.admin'), clearFails(db, 'admin_recover'), clearFails(db, 'admin_forgot'), clearFails(db, 'admin')]);
+    return { ok: true };
+  },
+
+  // Sends a test message to the company email so the admin can check that codes will arrive.
+  async admin_test_email(db, a) {
+    await requireAdmin(db, a.p_token);
+    await checkRate(db, 'admin_test_email', 5, 15 * 60e3);
+    await recordFail(db, 'admin_test_email');
+    const s = await settings(db, true);
+    if (!s.company_email) throw new Fail('no_company_email');
+    const company = s.company_name || 'الفكر الصاعد';
+    const status = await sendEmail(db.env, {
+      to: s.company_email,
+      subject: `رسالة تجريبية | ${company}`,
+      text: `${company}\n\nهذه رسالة تجريبية من لوحة تحكم الحضور. وصولها يعني أن رموز استرداد كلمة المرور ستصل إلى هذا الإيميل.\n\nThis is a test message from the attendance dashboard. If you got it, password recovery codes will reach this inbox.`,
+    });
+    return { ok: true, email: s.company_email, delivery: status };
+  },
+
   // Changing the password needs the current password; other devices are signed out.
   async admin_change_password(db, a) {
     const sess = await requireAdmin(db, a.p_token);
@@ -543,7 +631,7 @@ const actions = {
       employees: await Promise.all(emps.map(async (e) => ({ ...empOut(e), pin: await decryptPin(db, e.pin_enc) }))),
       settings: {
         company_name: s.company_name, timezone: s.timezone, grace_minutes: Number(s.grace_minutes),
-        company_email: s.company_email || '', company_phone: s.company_phone || '',
+        company_email: s.company_email || '', company_phone: s.company_phone || '', gm_phone: s.gm_phone || '',
         admin_username: s.admin_username, has_recovery_code: !!s.recovery_hash,
         weekend_days: String(s.weekend_days == null ? '5' : s.weekend_days).split(',').filter((x) => x !== '').map(Number),
       },
@@ -664,9 +752,21 @@ const actions = {
     let query = `select=*&order=at.desc&limit=${limit}`;
     if (validDate(a.p_from)) query += `&work_date=gte.${a.p_from}`;
     if (validDate(a.p_to)) query += `&work_date=lte.${a.p_to}`;
-    if (a.p_employee) query += `&employee_id=eq.${q(String(a.p_employee))}`;
     if (a.p_before && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(a.p_before)) query += `&at=lt.${q(a.p_before)}`;
-    const [prints, emps] = await Promise.all([db.select('punches', query), db.select('employees', 'select=id,name,phone,national_id')]);
+    const emps = await db.select('employees', 'select=id,name,phone,national_id,code,department');
+    // Search: name, ID / Iqama, mobile, employee no. or department of the employee
+    const term = String(a.p_q || '').trim().toLowerCase().slice(0, 60);
+    let ids = a.p_employee ? [String(a.p_employee)] : null;
+    if (term) {
+      const d = digits(term);
+      const hit = emps.filter((e) => [e.name, e.department].some((x) => String(x || '').toLowerCase().includes(term))
+        || (d.length >= 3 && [e.national_id, e.phone, e.code].some((x) => digits(x).includes(d))));
+      const hitIds = hit.map((e) => e.id).filter((id) => !ids || ids.includes(id));
+      if (!hitIds.length) return { items: [], next_before: null };
+      ids = hitIds;
+    }
+    if (ids) query += ids.length === 1 ? `&employee_id=eq.${q(ids[0])}` : `&employee_id=in.(${ids.map((x) => `"${String(x).replace(/["\\]/g, '')}"`).join(',')})`;
+    const prints = await db.select('punches', query);
     const items = await Promise.all(prints.map((p) => punchOut(db, p, emps.find((e) => e.id === p.employee_id), withPhotos)));
     return { items, next_before: prints.length === limit ? prints[prints.length - 1].at : null };
   },
@@ -722,12 +822,27 @@ const actions = {
       if (!isFinite(g) || g < 0 || g > 240) throw new Fail('missing_fields');
       patch.grace_minutes = g;
     }
+    const cur = await settings(db, true);
     if (p.company_email !== undefined) {
       const email = str(p.company_email, 120);
       if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Fail('bad_email');
-      patch.company_email = email;
+      // the company email receives password recovery codes, so changing it needs the password
+      if ((email || null) !== (cur.company_email || null)) {
+        await checkRate(db, 'admin_pw', 8, 15 * 60e3);
+        if (!(await verifySecret(String(p.current_password || ''), cur.admin_pass_hash))) {
+          if (p.current_password) await recordFail(db, 'admin_pw');
+          throw new Fail(p.current_password ? 'wrong_password' : 'password_required', 401);
+        }
+        patch.company_email = email;
+        patch.email_code_hash = null; patch.email_code_expires = null; patch.email_code_tries = 0;
+      }
     }
     if (p.company_phone !== undefined) patch.company_phone = str(p.company_phone, 30);
+    if (p.gm_phone !== undefined) {
+      const gm = str(p.gm_phone, 30);
+      if (gm && digits(gm).length < 9) throw new Fail('bad_phone');
+      patch.gm_phone = gm;
+    }
     if (p.admin_username !== undefined) {
       const user = String(p.admin_username || '').trim();
       if (!/^[A-Za-z0-9._@-]{3,40}$/.test(user)) throw new Fail('bad_username');

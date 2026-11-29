@@ -14,7 +14,11 @@ CREATE TABLE IF NOT EXISTS settings (
   company_email TEXT,
   company_phone TEXT,
   admin_username TEXT NOT NULL DEFAULT 'AlfikrAlsaad',
+  gm_phone TEXT,                                   -- general manager's mobile (printed reports)
   admin_pass_hash TEXT,                            -- PBKDF2 hash
+  email_code_hash TEXT,                            -- emailed password-recovery code (PBKDF2 hash)
+  email_code_expires TEXT,
+  email_code_tries INTEGER NOT NULL DEFAULT 0,
   recovery_hash TEXT                               -- PBKDF2 hash of the one-time recovery code
 );
 INSERT OR IGNORE INTO settings (id) VALUES (1);

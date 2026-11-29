@@ -10,7 +10,7 @@
   const state = {
     token: F.store.get(TOKEN_KEY), tab: 'today', tz: 'Asia/Riyadh', company: '',
     date: null, overview: null, filter: 'all', deptFilter: '', siteFilter: '', q: '',
-    list: null, prints: null, recFrom: null, recTo: null, recEmp: '', recAudit: 'all',
+    list: null, prints: null, recFrom: null, recTo: null, recEmp: '', recAudit: 'all', recQ: '',
     empQ: '', empDept: '', empStatus: 'all', bulk: false, selected: new Set(), showPins: false, shownPin: null,
     docs: null, docEmp: '', timer: null,
   };
@@ -91,42 +91,99 @@
   });
   $('#forgotBtn').addEventListener('click', recoverySheet);
 
-  // Forgot password: the username and the one-time recovery code (created in Settings) set a new password.
+  // Forgot password: a 6-digit code is emailed to the company email; the backup code still works.
   function recoverySheet() {
+    let cooldown = null;
     F.sheet(`<h3>استرجاع كلمة المرور</h3>
-      <p class="muted small" style="margin-top:-8px">أدخل رمز الاسترداد الذي حفظته من الإعدادات، ثم اختر كلمة مرور جديدة.</p>
-      <label class="field"><span>اسم المستخدم</span><input class="input ltr" id="rcUser" autocapitalize="none" spellcheck="false" value="${F.esc($('#username').value.trim())}"></label>
-      <label class="field"><span>رمز الاسترداد</span><input class="input ltr code-input" id="rcCode" placeholder="XXXX-XXXX-XXXX" maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
-      <label class="field"><span>كلمة المرور الجديدة (6 أحرف على الأقل)</span>${pwdField('rcNew', 'autocomplete="new-password"')}</label>
-      <label class="field"><span>تأكيد كلمة المرور الجديدة</span>${pwdField('rcNew2', 'autocomplete="new-password"')}</label>
-      <button class="btn block" id="rcSave">تغيير كلمة المرور والدخول</button>
-      <button class="btn ghost block" data-close style="margin-top:10px">إلغاء</button>
-      <p class="tiny muted" style="margin:14px 0 0">رمز الاسترداد يُنشأ من الإعدادات ← الأمان بعد تسجيل الدخول. إذا لم يكن لديك رمز، تواصل مع الدعم الفني لإعادة ضبط كلمة المرور.</p>`,
+      <div id="rcStep1">
+        <p class="muted small" style="margin-top:-8px">سنرسل رمز تحقق من 6 أرقام إلى إيميل الشركة المسجّل في الإعدادات.</p>
+        <label class="field"><span>اسم المستخدم</span><input class="input ltr" id="rcUser" autocapitalize="none" spellcheck="false" value="${F.esc($('#username').value.trim())}"></label>
+        <button class="btn block" id="rcSend">${F.ICONS.mail} إرسال الرمز إلى إيميل الشركة</button>
+      </div>
+      <div id="rcStep2" hidden>
+        <div class="notice info" id="rcSent"></div>
+        <label class="field" style="margin-top:12px"><span>رمز التحقق من الإيميل</span><input class="input pin-input" id="rcCode" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••"></label>
+        <label class="field"><span>كلمة المرور الجديدة (6 أحرف على الأقل)</span>${pwdField('rcNew', 'autocomplete="new-password"')}</label>
+        <label class="field"><span>تأكيد كلمة المرور الجديدة</span>${pwdField('rcNew2', 'autocomplete="new-password"')}</label>
+        <button class="btn block" id="rcSave">تغيير كلمة المرور والدخول</button>
+        <p class="center" style="margin:10px 0 0"><button type="button" class="link-btn" id="rcResend">إعادة إرسال الرمز</button></p>
+      </div>
+      <div id="rcBackup" hidden>
+        <p class="muted small" style="margin-top:-8px">أدخل الرمز الاحتياطي الذي حفظته من الإعدادات.</p>
+        <label class="field"><span>الرمز الاحتياطي</span><input class="input ltr code-input" id="rcBCode" placeholder="XXXX-XXXX-XXXX" maxlength="20" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+        <label class="field"><span>كلمة المرور الجديدة (6 أحرف على الأقل)</span>${pwdField('rcBNew', 'autocomplete="new-password"')}</label>
+        <label class="field"><span>تأكيد كلمة المرور الجديدة</span>${pwdField('rcBNew2', 'autocomplete="new-password"')}</label>
+        <button class="btn block" id="rcBSave">تغيير كلمة المرور والدخول</button>
+      </div>
+      <p class="center" style="margin:12px 0 0"><button type="button" class="link-btn" id="rcToggle">لديك رمز احتياطي؟</button></p>
+      <button class="btn ghost block" data-close style="margin-top:10px">إلغاء</button>`,
     (el, close) => {
-      $('#rcSave', el).onclick = async (ev) => {
-        const user = $('#rcUser', el).value.trim(), code = $('#rcCode', el).value.trim();
-        const pass = $('#rcNew', el).value, pass2 = $('#rcNew2', el).value;
-        if (!user || !code) return F.toast(F.errorText({ code: 'missing_fields' }), 'bad');
-        if (pass.length < 6) return F.toast(F.errorText({ code: 'weak_password' }), 'bad');
-        if (pass !== pass2) return F.toast('كلمتا المرور غير متطابقتين', 'bad');
-        const btn = ev.currentTarget;
+      const user = () => $('#rcUser', el).value.trim();
+      const shake = () => { el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake'); };
+      const step = (n) => { $('#rcStep1', el).hidden = n !== 1; $('#rcStep2', el).hidden = n !== 2; $('#rcBackup', el).hidden = n !== 3; };
+      const resend = $('#rcResend', el);
+      const startCooldown = () => {
+        let left = 60;
+        resend.disabled = true;
+        clearInterval(cooldown);
+        cooldown = setInterval(() => {
+          left -= 1;
+          resend.textContent = left > 0 ? `${F.T('إعادة إرسال الرمز')} (${left})` : F.T('إعادة إرسال الرمز');
+          if (left <= 0) { clearInterval(cooldown); resend.disabled = false; }
+        }, 1000);
+      };
+      async function send(btn) {
+        if (!user()) return F.toast(F.errorText({ code: 'missing_fields' }), 'bad');
         F.busy(btn, true);
         try {
-          const r = await F.rpc('alfikr_admin_recover', { p_username: user, p_code: code, p_new_password: pass });
-          close();
-          $('#username').value = user;
-          await signIn(user, pass);
-          showRecoveryCode(r.recovery_code, 'تم تغيير كلمة المرور. الرمز الذي استخدمته انتهى، وهذا رمز استرداد جديد:');
-        } catch (e) {
-          F.busy(btn, false);
-          el.classList.remove('shake'); void el.offsetWidth; el.classList.add('shake');
-          F.toast(F.errorText(e), 'bad');
-        }
+          const r = await F.rpc('alfikr_admin_forgot_send', { p_username: user() });
+          $('#rcSent', el).innerHTML = `${F.ICONS.mail}<div><span>أرسلنا رمزاً من 6 أرقام إلى</span> <b class="num">${F.esc(r.email)}</b>. <span>صالح لمدة 10 دقائق.</span>
+            ${r.delivery === 'stored_locally' ? '<div class="tiny" style="margin-top:6px"><b>تنبيه:</b> <span>إرسال الإيميلات غير مفعّل في ForgeBase بعد، فالرسالة محفوظة في صندوق البريد المحلي (لوحة ForgeBase ← Email ← Messages).</span></div>' : ''}</div>`;
+          step(2);
+          startCooldown();
+          setTimeout(() => $('#rcCode', el).focus(), 100);
+        } catch (e) { shake(); F.toast(F.errorText(e), 'bad'); } finally { F.busy(btn, false); }
+      }
+      $('#rcSend', el).onclick = (ev) => send(ev.currentTarget);
+      resend.onclick = (ev) => send(ev.currentTarget);
+      $('#rcToggle', el).onclick = () => {
+        const toBackup = $('#rcBackup', el).hidden;
+        step(toBackup ? 3 : 1);
+        $('#rcToggle', el).textContent = F.T(toBackup ? 'استخدام إيميل الشركة' : 'لديك رمز احتياطي؟');
       };
-    });
+      const finish = async (btn, fn, args, pass) => {
+        F.busy(btn, true);
+        try {
+          const r = await F.rpc(fn, args);
+          clearInterval(cooldown);
+          close();
+          $('#username').value = user();
+          await signIn(user(), pass);
+          if (r.recovery_code) showRecoveryCode(r.recovery_code, 'تم تغيير كلمة المرور. الرمز الذي استخدمته انتهى، وهذا رمز احتياطي جديد:');
+          else F.toast('تم تغيير كلمة المرور', 'ok');
+        } catch (e) { F.busy(btn, false); shake(); F.toast(F.errorText(e), 'bad'); }
+      };
+      const checkPass = (a, b) => {
+        if (a.length < 6) { F.toast(F.errorText({ code: 'weak_password' }), 'bad'); return false; }
+        if (a !== b) { F.toast('كلمتا المرور غير متطابقتين', 'bad'); return false; }
+        return true;
+      };
+      $('#rcSave', el).onclick = (ev) => {
+        const code = A.toDigits($('#rcCode', el).value), pass = $('#rcNew', el).value;
+        if (code.length !== 6) return F.toast(F.errorText({ code: 'invalid_recovery' }), 'bad');
+        if (!checkPass(pass, $('#rcNew2', el).value)) return;
+        finish(ev.currentTarget, 'alfikr_admin_forgot_reset', { p_username: user(), p_code: code, p_new_password: pass }, pass);
+      };
+      $('#rcBSave', el).onclick = (ev) => {
+        const code = $('#rcBCode', el).value.trim(), pass = $('#rcBNew', el).value;
+        if (!user() || !code) return F.toast(F.errorText({ code: 'missing_fields' }), 'bad');
+        if (!checkPass(pass, $('#rcBNew2', el).value)) return;
+        finish(ev.currentTarget, 'alfikr_admin_recover', { p_username: user(), p_code: code, p_new_password: pass }, pass);
+      };
+    }, () => clearInterval(cooldown));
   }
   function showRecoveryCode(code, intro) {
-    F.sheet(`<div class="confirm-box"><div class="ico" style="background:var(--ok-bg);color:var(--ok)">${F.ICONS.key}</div><h3>رمز الاسترداد</h3>
+    F.sheet(`<div class="confirm-box"><div class="ico" style="background:var(--ok-bg);color:var(--ok)">${F.ICONS.key}</div><h3>الرمز الاحتياطي</h3>
       <p class="muted small">${intro}</p></div>
       <div class="code-box num" id="rcShown">${F.esc(code)}</div>
       <p class="tiny" style="color:var(--warn);font-weight:600;margin:10px 0 0;text-align:center">احفظه الآن في مكان آمن. لن يُعرض مرة أخرى، ويعمل لمرة واحدة فقط.</p>
@@ -734,12 +791,44 @@
   }
   const isWeakGps = (p) => p.accuracy != null && Number(p.accuracy) > WEAK_GPS_M;
 
-  const printQuery = (extra) => Object.assign({ p_from: state.recFrom || null, p_to: state.recTo || null, p_employee: state.recEmp || null, p_limit: 40 }, extra || {});
-  async function loadRecords(force) {
+  const printQuery = (extra) => Object.assign({ p_from: state.recFrom || null, p_to: state.recTo || null, p_employee: state.recEmp || null, p_q: state.recQ.trim() || null, p_limit: 60 }, extra || {});
+  // One row per employee per day: all of that day's prints, oldest first, newest days on top.
+  function groupDays(items) {
+    const map = new Map();
+    items.forEach((p) => {
+      const k = p.employee_id + '|' + p.work_date;
+      if (!map.has(k)) map.set(k, { key: k, employee_id: p.employee_id, work_date: p.work_date, name: p.name, national_id: p.national_id, phone: p.phone, prints: [] });
+      map.get(k).prints.push(p);
+    });
+    const today = F.todayISO(state.tz);
+    return Array.from(map.values()).map((g) => {
+      g.prints.sort((a, b) => (a.at < b.at ? -1 : 1));
+      g.last = g.prints[g.prints.length - 1];
+      g.firstIn = g.prints.find((p) => p.type === 'in') || null;
+      g.lastOut = g.last.type === 'out' ? g.last : null;
+      let open = null, mins = 0;
+      g.prints.forEach((p) => {
+        if (p.type === 'in') { if (!open) open = p; }
+        else if (open) { mins += (Date.parse(p.at) - Date.parse(open.at)) / 60000; open = null; }
+      });
+      if (open && g.work_date === today) mins += (Date.now() - Date.parse(open.at)) / 60000;
+      g.minutes = Math.max(0, mins);
+      g.missingOut = g.last.type === 'in' && g.work_date < today;
+      g.weak = g.prints.some(isWeakGps);
+      g.photo = (g.firstIn || g.prints[0]).photo_url;
+      return g;
+    }).sort((a, b) => (a.work_date === b.work_date ? (a.last.at < b.last.at ? 1 : -1) : a.work_date < b.work_date ? 1 : -1));
+  }
+  const printChip = (p) => `<span class="pchip ${p.type}"><i></i><span class="num">${F.fmtTime(p.at, state.tz)}</span></span>`;
+  let printsSeq = 0;
+  async function loadRecords(force, quiet) {
+    const seq = ++printsSeq; // only the latest request may draw (searches can overlap)
     try {
       await ensureList();
-      if (!state.prints || force) view(hero('كل البصمات', 'كل بصمة مع الصورة والموقع') + skeleton());
+      // show the last list straight away (or a placeholder), then refresh it
+      if (!quiet) { if (state.prints && !force) renderPrints(); else view(hero('كل البصمات', 'سطر واحد لكل موظف في كل يوم') + skeleton()); }
       const res = await call('alfikr_admin_punches', printQuery());
+      if (seq !== printsSeq) return;
       state.prints = { items: res.items, next: res.next_before };
       if (state.tab === 'records') renderPrints();
     } catch (e) { fail(e); }
@@ -747,34 +836,39 @@
   async function moreprints(btn) {
     F.busy(btn, true);
     try {
+      const seq = printsSeq;
       const res = await call('alfikr_admin_punches', printQuery({ p_before: state.prints.next }));
+      if (seq !== printsSeq) return;
       state.prints.items = state.prints.items.concat(res.items);
       state.prints.next = res.next_before;
       const y = window.scrollY; renderPrints(); window.scrollTo({ top: y });
     } catch (e) { fail(e); F.busy(btn, false); }
   }
   function renderPrints() {
-    const tz = state.tz, all = state.prints.items;
-    const missing = missingOutIds(all);
-    const weakCount = all.filter(isWeakGps).length;
-    const items = all.filter((p) => (state.recAudit === 'weak' ? isWeakGps(p) : state.recAudit === 'missing' ? missing.has(p.id) : true));
-    const ins = items.filter((p) => p.type === 'in').length;
-    const people = new Set(items.map((p) => p.employee_id)).size;
+    const all = state.prints.items;
+    const days = groupDays(all);
+    const missingCount = days.filter((g) => g.missingOut).length;
+    const weakCount = days.filter((g) => g.weak).length;
+    const shown = days.filter((g) => (state.recAudit === 'weak' ? g.weak : state.recAudit === 'missing' ? g.missingOut : true));
+    const people = new Set(shown.map((g) => g.employee_id)).size;
+    const totalMins = shown.reduce((sum, g) => sum + g.minutes, 0);
     const empOpts = '<option value="">كل الموظفين</option>' + state.list.employees.map((e) => `<option value="${e.id}" ${e.id === state.recEmp ? 'selected' : ''}>${F.esc(e.name)}</option>`).join('');
     const presets = datePresets();
     let lastDate = null;
-    const rows = items.map((p, i) => {
+    const rows = shown.map((g, i) => {
       let head = '';
-      if (p.work_date !== lastDate) { lastDate = p.work_date; head = `<div class="item day-head">${F.fmtDate(p.work_date, { year: 'numeric' })}</div>`; }
-      const flags = (missing.has(p.id) ? '<span class="flag">نسي الانصراف</span>' : '') + (isWeakGps(p) ? '<span class="flag">GPS ضعيف</span>' : '');
-      return head + `<div class="item tap" data-pid="${p.id}" style="animation-delay:${Math.min(i % 40, 14) * 25}ms">
-        ${p.photo_url ? `<div class="avatar photo sq"><img src="${F.esc(p.photo_url)}" alt="" loading="lazy"></div>` : `<div class="avatar sq">${F.esc(F.initials(p.name))}</div>`}
-        <div class="meta"><div class="t">${F.esc(p.name)}</div>
-          <div class="s"><span class="num">${F.fmtTime(p.at, tz)}</span>${p.site ? ' · ' + F.esc(p.site) : ''}${p.accuracy != null ? ' · ±' + p.accuracy + ' م' : ''}</div>
+      if (g.work_date !== lastDate) { lastDate = g.work_date; head = `<div class="item day-head">${F.fmtDate(g.work_date, { year: 'numeric' })}</div>`; }
+      const sites = Array.from(new Set(g.prints.map((p) => (p.site || '').trim()).filter(Boolean)));
+      const flags = (g.missingOut ? '<span class="flag">نسي الانصراف</span>' : '') + (g.weak ? '<span class="flag">GPS ضعيف</span>' : '');
+      return head + `<div class="item tap day-row" data-day="${F.esc(g.key)}" style="animation-delay:${Math.min(i % 40, 14) * 25}ms">
+        ${g.photo ? `<div class="avatar photo sq"><img src="${F.esc(g.photo)}" alt="" loading="lazy"></div>` : `<div class="avatar sq">${F.esc(F.initials(g.name))}</div>`}
+        <div class="meta"><div class="t">${F.esc(g.name)}</div>
+          <div class="pchips">${g.prints.map(printChip).join('')}</div>
+          ${sites.length ? `<div class="s">📍 ${F.esc(sites.join(' · '))}</div>` : ''}
           ${flags ? `<div class="flags">${flags}</div>` : ''}</div>
-        ${typePill(p.type)}</div>`;
+        <div class="day-total"><b>${g.minutes ? F.fmtDuration(g.minutes * 60000) : '—'}</b><span class="tiny muted">${g.prints.length} <span>بصمة</span></span></div></div>`;
     }).join('');
-    view(hero('كل البصمات', 'كل بصمة مع الصورة والموقع') + `
+    view(hero('كل البصمات', 'سطر واحد لكل موظف في كل يوم') + `
       <div class="page">
         <div class="card lift">
           <div class="chips" id="presets" style="margin-bottom:10px">${presets.map((pr) => `<button class="chip ${(state.recFrom || null) === pr.from && (state.recTo || null) === pr.to ? 'active' : ''}" data-preset="${pr.id}">${pr.label}</button>`).join('')}</div>
@@ -790,18 +884,19 @@
             <button class="btn ghost" id="rPrint">${F.ICONS.printer} طباعة</button>
           </div>
         </div>
-        <div class="chips" style="margin:12px 0 0">
-          <button class="chip ${state.recAudit === 'all' ? 'active' : ''}" data-audit="all">الكل<b>${all.length}${state.prints.next ? '+' : ''}</b></button>
-          <button class="chip ${state.recAudit === 'missing' ? 'active' : ''}" data-audit="missing">نسي الانصراف<b>${missing.size}</b></button>
+        <div class="search" style="margin-top:12px"><input class="input" id="rq" type="search" placeholder="ابحث عن موظف بالاسم أو الهوية أو الجوال" value="${F.esc(state.recQ)}" autocomplete="off">${F.ICONS.search}</div>
+        <div class="chips" style="margin:10px 0 0">
+          <button class="chip ${state.recAudit === 'all' ? 'active' : ''}" data-audit="all">الكل<b>${days.length}${state.prints.next ? '+' : ''}</b></button>
+          <button class="chip ${state.recAudit === 'missing' ? 'active' : ''}" data-audit="missing">نسي الانصراف<b>${missingCount}</b></button>
           <button class="chip ${state.recAudit === 'weak' ? 'active' : ''}" data-audit="weak">GPS ضعيف<b>${weakCount}</b></button>
         </div>
         <div class="card"><div class="stats3">
-          <div><div class="k">البصمات المعروضة</div><div class="v">${items.length.toLocaleString(F.LOCALE)}${state.prints.next && state.recAudit === 'all' ? '+' : ''}</div></div>
-          <div><div class="k">حضور / انصراف</div><div class="v"><span style="color:var(--ok)">${ins}</span> / <span style="color:#ea580c">${items.length - ins}</span></div></div>
+          <div><div class="k">أيام العمل المعروضة</div><div class="v">${shown.length.toLocaleString(F.LOCALE)}${state.prints.next && state.recAudit === 'all' ? '+' : ''}</div></div>
           <div><div class="k">الموظفون</div><div class="v">${people.toLocaleString(F.LOCALE)}</div></div>
+          <div><div class="k">ساعات العمل</div><div class="v">${Math.round(totalMins / 60).toLocaleString(F.LOCALE)}</div></div>
         </div></div>
-        <div style="margin-top:14px">${items.length ? `<div class="list">${rows}</div>` : '<div class="card empty"><div class="ico">🗂️</div>لا توجد بصمات</div>'}</div>
-        ${state.prints.next ? `<button class="btn ghost block" id="morePrints" style="margin-top:14px">تحميل المزيد</button>` : (items.length ? '<p class="tiny muted center" style="margin-top:14px">— نهاية السجل —</p>' : '')}
+        <div style="margin-top:14px">${shown.length ? `<div class="list">${rows}</div>` : `<div class="card empty"><div class="ico">🗂️</div>${state.recQ.trim() ? 'لا يوجد موظف بهذا البحث له بصمات في هذه الفترة' : 'لا توجد بصمات'}</div>`}</div>
+        ${state.prints.next ? `<button class="btn ghost block" id="morePrints" style="margin-top:14px">تحميل المزيد</button>` : (shown.length ? '<p class="tiny muted center" style="margin-top:14px">— نهاية السجل —</p>' : '')}
       </div>`);
     bindRefresh(() => loadRecords(true));
     document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => {
@@ -810,8 +905,20 @@
       loadRecords(true);
     });
     document.querySelectorAll('[data-audit]').forEach((b) => b.onclick = () => { state.recAudit = b.dataset.audit; renderPrints(); });
+    // Employee search: asks the server (all dates in the range), a moment after typing stops.
+    let typing = null;
+    const rq = $('#rq');
+    rq.oninput = () => {
+      clearTimeout(typing);
+      typing = setTimeout(async () => {
+        state.recQ = rq.value;
+        const pos = rq.selectionStart;
+        await loadRecords(true, true);
+        const n = $('#rq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); }
+      }, 450);
+    };
     const readFilters = () => {
-      state.recFrom = $('#rf').value || null; state.recTo = $('#rt').value || null; state.recEmp = $('#re').value;
+      state.recFrom = $('#rf').value || null; state.recTo = $('#rt').value || null; state.recEmp = $('#re').value; state.recQ = $('#rq').value;
       if (state.recFrom && state.recTo && state.recFrom > state.recTo) { const t = state.recFrom; state.recFrom = state.recTo; state.recTo = t; }
     };
     $('#rApply').onclick = () => { readFilters(); loadRecords(true); };
@@ -819,28 +926,22 @@
     $('#rPayroll').onclick = (ev) => { readFilters(); A.reports.exportPayroll(ev.currentTarget); };
     $('#rPrint').onclick = (ev) => { readFilters(); A.reports.printPrints(ev.currentTarget); };
     const more = $('#morePrints'); if (more) more.onclick = () => moreprints(more);
-    document.querySelectorAll('.item[data-pid]').forEach((it) => it.onclick = () => printDetail(items.find((p) => p.id === it.dataset.pid)));
+    document.querySelectorAll('.day-row').forEach((it) => it.onclick = () => printDayDetail(shown.find((g) => g.key === it.dataset.day)));
   }
-  function printDetail(p) {
-    F.sheet(`<div class="row between" style="margin-bottom:12px"><div><h3 style="margin:0">${F.esc(p.name)}</h3>
-      <div class="muted small num">${F.esc(p.national_id || p.phone || '')}</div></div>${typePill(p.type)}</div>
-      ${p.photo_url ? `<a href="${F.esc(p.photo_url)}" target="_blank" rel="noopener"><img class="big-photo" src="${F.esc(p.photo_url)}" alt="${p.type === 'in' ? 'صورة الحضور' : 'صورة الانصراف'}"></a>` : '<div class="card empty">لا توجد صورة</div>'}
-      <div class="card" style="box-shadow:none;margin-top:14px">
-        <div class="kv"><span class="k">التاريخ</span><span class="v">${F.fmtDate(p.work_date, { year: 'numeric' })}</span></div>
-        <div class="kv"><span class="k">الوقت</span><span class="v num">${F.fmtTime(p.at, state.tz)}</span></div>
-        ${p.site ? `<div class="kv"><span class="k">الموقع</span><span class="v">${F.esc(p.site)}</span></div>` : ''}
-        ${p.lat != null ? `<div class="kv"><span class="k">الإحداثيات</span><span class="v tiny"><span class="num">${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}</span>${p.accuracy != null ? ` <span class="muted">±${p.accuracy} م</span>` : ''}</span></div>` : ''}
-      </div>
-      ${p.lat != null ? `<a class="btn block" style="margin-top:14px;text-decoration:none" target="_blank" rel="noopener" href="https://maps.google.com/?q=${p.lat},${p.lng}">${F.ICONS.pin} فتح على الخريطة</a>` : ''}
-      <button class="btn ghost block" data-close style="margin-top:10px">إغلاق</button>`);
+  // Every print of one employee on one day, with photos and map links.
+  function printDayDetail(g) {
+    F.sheet(`<div class="row between" style="margin-bottom:12px"><div><h3 style="margin:0">${F.esc(g.name)}</h3>
+      <div class="muted small">${F.fmtDate(g.work_date, { year: 'numeric' })} · <span class="num">${F.esc(g.national_id || g.phone || '')}</span></div></div>
+      <div class="day-total"><b>${g.minutes ? F.fmtDuration(g.minutes * 60000) : '—'}</b><span class="tiny muted">مدة العمل</span></div></div>
+      <div class="proofs">${g.prints.map((p) => printCard(p)).join('')}</div>
+      <button class="btn ghost block" data-close style="margin-top:14px">إغلاق</button>`);
   }
-
   /* ───────── SAFETY PAPERS (PDFs uploaded by employees) ───────── */
   const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
   async function loadDocs(force) {
     try {
       await ensureList();
-      if (!state.docs || force) view(hero('أوراق السلامة', 'المستندات التي رفعها الموظفون') + skeleton());
+      if (state.docs && !force) renderDocs(); else view(hero('أوراق السلامة', 'المستندات التي رفعها الموظفون') + skeleton());
       const res = await call('alfikr_admin_docs', { p_employee: state.docEmp || null, p_limit: 40 });
       state.docs = { items: res.items, next: res.next_before };
       if (state.tab === 'docs') renderDocs();
@@ -915,9 +1016,10 @@
           <label class="field"><span>اسم المنشأة</span><input class="input" name="company_name" value="${F.esc(s.company_name)}"></label>
           <div class="form-row">
             <label class="field"><span>هاتف المنشأة</span><input class="input ltr" type="tel" inputmode="tel" name="company_phone" value="${F.esc(s.company_phone || '')}"></label>
-            <label class="field"><span>بريد المنشأة</span><input class="input ltr" type="email" name="company_email" value="${F.esc(s.company_email || '')}"></label>
+            <label class="field"><span>رقم جوال المدير العام</span><input class="input ltr" type="tel" inputmode="tel" name="gm_phone" value="${F.esc(s.gm_phone || '')}" placeholder="05xxxxxxxx"></label>
           </div>
-          <p class="tiny muted" style="margin:-6px 0 14px">يظهر الاسم والهاتف والبريد في رأس الكشوف المطبوعة.</p>
+          <label class="field"><span>إيميل الشركة</span><input class="input ltr" type="email" name="company_email" autocapitalize="none" spellcheck="false" value="${F.esc(s.company_email || '')}" placeholder="info@example.com"></label>
+          <p class="tiny muted" style="margin:-6px 0 14px">تصل رموز استرداد كلمة المرور إلى إيميل الشركة، وتغييره يتطلب كلمة المرور. يظهر الاسم والهاتف والإيميل وجوال المدير العام في الكشوف المطبوعة.</p>
           <h3 style="margin-top:18px">الدوام</h3>
           <div class="form-row">
             <label class="field"><span>المنطقة الزمنية</span><select class="input" name="timezone">${tzs.map((t) => `<option ${t === s.timezone ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
@@ -935,8 +1037,11 @@
           <h3>الأمان</h3>
           <div class="sec-row"><div><div class="bold">كلمة المرور</div><div class="tiny muted">تغييرها يتطلب كلمة المرور الحالية</div></div>
             <button class="btn sm ghost" id="chgPwd">${F.ICONS.key} تغيير</button></div>
-          <div class="sec-row"><div><div class="bold">رمز الاسترداد ${s.has_recovery_code ? '<span class="pill ok">مفعّل</span>' : '<span class="pill warn">غير مفعّل</span>'}</div>
-            <div class="tiny muted">يعيد لك الدخول إذا نسيت كلمة المرور</div></div>
+          <div class="sec-row"><div><div class="bold">الاسترداد عبر الإيميل ${s.company_email ? '<span class="pill ok">مفعّل</span>' : '<span class="pill warn">غير مفعّل</span>'}</div>
+            <div class="tiny muted">${s.company_email ? `<span>يصل رمز الاسترداد إلى</span> <span class="num">${F.esc(s.company_email)}</span>` : '<span>أضف إيميل الشركة ليصلك رمز الاسترداد عند نسيان كلمة المرور</span>'}</div></div>
+            ${s.company_email ? `<button class="btn sm ghost" id="testMail">${F.ICONS.mail} رسالة تجريبية</button>` : ''}</div>
+          <div class="sec-row"><div><div class="bold">الرمز الاحتياطي ${s.has_recovery_code ? '<span class="pill ok">مفعّل</span>' : '<span class="pill mute">اختياري</span>'}</div>
+            <div class="tiny muted">رمز تحفظه عندك، يعيد لك الدخول إذا لم يصلك الإيميل</div></div>
             <button class="btn sm ghost" id="newCode">${s.has_recovery_code ? 'رمز جديد' : 'إنشاء الرمز'}</button></div>
         </div>
 
@@ -959,22 +1064,52 @@
     $('#logoutBtn').onclick = () => logout();
     $('#chgPwd').onclick = changePasswordSheet;
     $('#newCode').onclick = recoveryCodeSheet;
+    const tm = $('#testMail');
+    if (tm) tm.onclick = async () => {
+      F.busy(tm, true);
+      try {
+        const r = await call('alfikr_admin_test_email');
+        if (r.delivery === 'stored_locally') F.toast('إرسال الإيميلات غير مفعّل في ForgeBase بعد، فالرسالة محفوظة محلياً ولم تُرسل', 'bad');
+        else F.toast('تم إرسال رسالة تجريبية، تحقق من صندوق الوارد', 'ok');
+      } catch (e) { fail(e); } finally { F.busy(tm, false); }
+    };
     $('#setForm').onsubmit = async (ev) => {
       ev.preventDefault();
       const p = Object.fromEntries(new FormData(ev.target).entries());
       p.admin_username = p.admin_username.trim();
+      p.company_email = p.company_email.trim();
       p.weekend_days = Array.from(document.querySelectorAll('#weekend .chip.active')).map((c) => Number(c.dataset.day));
-      const btn = $('#setSave');
-      F.busy(btn, true);
-      try {
+      const emailChanged = p.company_email !== (s.company_email || '');
+      const save = async (btn, currentPassword) => {
+        if (currentPassword) p.current_password = currentPassword;
         await call('alfikr_admin_save_settings', { p });
         F.store.set(USER_KEY, p.admin_username);
-        F.toast('تم حفظ الإعدادات', 'ok');
         state.overview = null;
         await ensureList(true);
         if (state.tab === 'settings') renderSettings();
-      } catch (e) { fail(e); } finally { F.busy(btn, false); }
+        F.toast('تم حفظ الإعدادات', 'ok'); // after the reload, so nothing typed meanwhile is lost
+      };
+      if (emailChanged) return confirmPasswordSheet('تأكيد تغيير إيميل الشركة', 'إيميل الشركة يستقبل رموز استرداد كلمة المرور، لذلك نحتاج كلمة المرور الحالية لتغييره.', (pw) => save(null, pw));
+      const btn = $('#setSave');
+      F.busy(btn, true);
+      try { await save(btn); } catch (e) { fail(e); } finally { F.busy(btn, false); }
     };
+  }
+  // Asks for the current password, then runs `action(password)`.
+  function confirmPasswordSheet(title, text, action) {
+    F.sheet(`<h3>${title}</h3><p class="muted small" style="margin-top:-8px">${text}</p>
+      <label class="field"><span>كلمة المرور الحالية</span>${pwdField('cfPw', 'autocomplete="current-password"')}</label>
+      <button class="btn block" id="cfGo">تأكيد وحفظ</button>
+      <button class="btn ghost block" data-close style="margin-top:10px">إلغاء</button>`, (el, close) => {
+      setTimeout(() => $('#cfPw', el).focus(), 150);
+      $('#cfGo', el).onclick = async (ev) => {
+        const pw = $('#cfPw', el).value;
+        if (!pw) return F.toast(F.errorText({ code: 'missing_fields' }), 'bad');
+        const btn = ev.currentTarget;
+        F.busy(btn, true);
+        try { await action(pw); close(); } catch (e) { fail(e); F.busy(btn, false); }
+      };
+    });
   }
   function changePasswordSheet() {
     F.sheet(`<h3>تغيير كلمة المرور</h3>
@@ -1001,8 +1136,8 @@
   }
   function recoveryCodeSheet() {
     const has = state.list.settings.has_recovery_code;
-    F.sheet(`<h3>${has ? 'إنشاء رمز استرداد جديد' : 'إنشاء رمز الاسترداد'}</h3>
-      <p class="muted small" style="margin-top:-8px"><span>رمز الاسترداد يتيح لك اختيار كلمة مرور جديدة من شاشة الدخول إذا نسيتها.</span>${has ? ' <span>إنشاء رمز جديد يلغي الرمز السابق.</span>' : ''}</p>
+    F.sheet(`<h3>${has ? 'إنشاء رمز احتياطي جديد' : 'إنشاء الرمز الاحتياطي'}</h3>
+      <p class="muted small" style="margin-top:-8px"><span>الرمز الاحتياطي يعيد لك الدخول من «نسيت كلمة المرور؟» إذا لم يصلك إيميل الشركة.</span>${has ? ' <span>إنشاء رمز جديد يلغي الرمز السابق.</span>' : ''}</p>
       <label class="field"><span>كلمة المرور الحالية</span>${pwdField('rkCur', 'autocomplete="current-password"')}</label>
       <button class="btn block" id="rkGo">إنشاء الرمز</button>
       <button class="btn ghost block" data-close style="margin-top:10px">إلغاء</button>`, (el, close) => {
