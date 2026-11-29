@@ -27,11 +27,17 @@
     </div>
     <form class="auth-card" id="loginForm">
       <h2>دخول المسؤول</h2>
-      <p class="muted small" style="margin:0 0 18px">أدخل كلمة مرور لوحة التحكم</p>
-      <input type="text" name="username" value="admin" autocomplete="username" hidden>
-      <label class="field"><span>كلمة المرور</span>
-        <input class="input ltr" id="password" type="password" autocomplete="current-password" required>
+      <p class="muted small" style="margin:0 0 18px">أدخل اسم المستخدم وكلمة مرور لوحة التحكم</p>
+      <label class="field"><span>اسم المستخدم</span>
+        <input class="input ltr" id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="AlfikrAlsaad" required>
       </label>
+      <label class="field"><span>كلمة المرور</span>
+        <span class="pwd-wrap">
+          <input class="input ltr" id="password" name="password" type="password" autocomplete="current-password" required>
+          <button type="button" class="pwd-eye" data-eye="password" aria-label="إظهار كلمة المرور"></button>
+        </span>
+      </label>
+      <p class="forgot-row"><button type="button" class="link-btn" id="forgotBtn">نسيت كلمة المرور؟</button></p>
       <button class="btn block" type="submit" id="loginBtn">دخول</button>
       <p class="center tiny muted" style="margin:18px 0 0"><a href="./">تطبيق الموظفين ←</a></p>
     </form>
@@ -54,7 +60,11 @@
   </svg>
 
   <script src="assets/i18n.js"></script>
+  <div id="printArea" aria-hidden="true"></div>
+
   <script src="assets/core.js"></script>
+  <script src="assets/xlsx.js"></script>
   <script src="assets/admin.js"></script>
+  <script src="assets/admin-reports.js"></script>
 </body>
 </html>

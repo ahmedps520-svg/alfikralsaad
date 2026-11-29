@@ -1,7 +1,9 @@
 // الفكر الصاعد — ForgeBase edge function `api`
 // The website calls POST /functions/v1/api with { action, ...args }.
 // Tables are locked with row-level security (no policies), so this function is the
-// only way in. Employees sign in with phone number + PIN. Every check-in/out must carry
+// only way in. Employees sign in with their national ID / Iqama number + PIN (employees who
+// have no ID on file yet can still use their mobile number). The admin signs in with a
+// username + password and can recover access with a one-time recovery code. Every check-in/out must carry
 // a live selfie (stored in the private `selfies` bucket) and the phone's GPS position,
 // so the admin can see who checked in, where, and when. Employees can work anywhere and may
 // check in/out several times a day (e.g. moving between sites); every print is kept in
@@ -70,6 +72,34 @@ function phoneKey(v) {
 }
 
 /* ───────── database (REST with the service key) ───────── */
+// Western digits only: converts Arabic/Persian numerals and drops everything else.
+function digits(v) {
+  return String(v == null ? '' : v)
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/\D/g, '');
+}
+// Runs async jobs with a small concurrency limit; resolves to settled results in order.
+async function pool(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      try { out[i] = { ok: true, value: await fn(items[i], i) }; } catch (err) { out[i] = { ok: false, error: err }; }
+    }
+  }));
+  return out;
+}
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+function newRecoveryCode() {
+  const b = crypto.getRandomValues(new Uint8Array(12));
+  const c = Array.from(b, (x) => RECOVERY_ALPHABET[x % RECOVERY_ALPHABET.length]).join('');
+  return `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8)}`;
+}
+const cleanRecoveryCode = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const sameUser = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+
 function makeDb(ctx) {
   const key = ctx.env.FORGEBASE_SERVICE_ROLE_KEY;
   const base = `${ctx.env.FORGEBASE_URL}/rest/v1/`;
@@ -213,10 +243,58 @@ const requireAdmin = (db, token) => session(db, token, 'admin');
 
 function empOut(e) {
   return {
-    id: e.id, code: e.code, name: e.name, phone: e.phone, job_title: e.job_title, department: e.department,
-    shift_start: e.shift_start, shift_end: e.shift_end, active: !!Number(e.active),
+    id: e.id, code: e.code, name: e.name, national_id: e.national_id || null, phone: e.phone, job_title: e.job_title, department: e.department,
+    shift_start: e.shift_start, shift_end: e.shift_end, active: !!Number(e.active), created_at: e.created_at,
   };
 }
+
+// Validates employee fields and returns the columns to write. `cur` is the existing row when
+// updating (then only fields present in `p` change); `all` is every employee (for uniqueness).
+async function employeeRow(db, p, cur, all) {
+  const has = (k) => Object.prototype.hasOwnProperty.call(p, k) && p[k] !== undefined && p[k] !== null;
+  const others = all.filter((x) => !cur || x.id !== cur.id);
+  const row = {};
+  if (!cur || has('name')) { row.name = str(p.name); if (!row.name) throw new Fail('missing_fields'); }
+  if (!cur || has('national_id')) {
+    const nid = digits(p.national_id);
+    if (nid && !/^\d{10}$/.test(nid)) throw new Fail('bad_national_id');
+    if (!nid && (!cur || cur.national_id)) throw new Fail('bad_national_id'); // required, and cannot be removed
+    if (nid && others.some((x) => x.national_id === nid)) throw new Fail('duplicate_national_id');
+    row.national_id = nid || null;
+  }
+  if (!cur || has('phone')) {
+    const phone = str(p.phone, 30);
+    const key = phone ? phoneKey(phone) : null;
+    if (phone && !key) throw new Fail('bad_phone');
+    if (key && others.some((x) => x.phone_key === key)) throw new Fail('duplicate_phone');
+    const pd = digits(phone);
+    // spreadsheets drop the leading zero of 05xxxxxxxx; put it back
+    row.phone = phone ? (/^5\d{8}$/.test(pd) ? '0' + pd : (phone.trim().startsWith('+') ? '+' : '') + pd) : null;
+    row.phone_key = key;
+  }
+  const nidNow = 'national_id' in row ? row.national_id : cur && cur.national_id;
+  const keyNow = 'phone_key' in row ? row.phone_key : cur && cur.phone_key;
+  if (!nidNow && !keyNow) throw new Fail('bad_national_id');
+  if (!cur || (has('code') && str(p.code, 40))) {
+    let code = str(p.code, 40);
+    if (!code) code = String(Math.max(1000, ...all.map((x) => Number(x.code) || 0)) + 1);
+    if (others.some((x) => String(x.code) === code)) throw new Fail('duplicate_code');
+    row.code = code;
+  }
+  if (!cur || has('job_title')) row.job_title = str(p.job_title);
+  if (!cur || has('department')) row.department = str(p.department);
+  for (const [k, dflt] of [['shift_start', '08:00'], ['shift_end', '16:00']]) {
+    if (has(k) && validHm(String(p[k]))) row[k] = String(p[k]).slice(0, 5);
+    else if (!cur) row[k] = dflt;
+  }
+  if (!cur || has('active')) row.active = p.active === false || p.active === 'false' || p.active === 0 ? 0 : 1;
+  const pin = has('pin') ? digits(p.pin) : '';
+  if (has('pin') && String(p.pin).trim() && !/^\d{4,8}$/.test(pin)) throw new Fail('bad_pin');
+  if (!cur && !pin) throw new Fail('bad_pin');
+  if (pin) { row.pin_hash = await hashSecret(pin); row.pin_enc = await encryptPin(db, pin); row._pin = pin; }
+  return row;
+}
+const EMP_COLS = 'id,code,national_id,phone_key';
 
 // One attendance record for the admin, with short-lived signed URLs for its selfies.
 async function recordOut(db, r, withPhotos = true) {
@@ -229,22 +307,30 @@ async function recordOut(db, r, withPhotos = true) {
 }
 
 // One print (check-in or check-out) with a signed URL for its selfie.
-async function punchOut(db, p, emp) {
+async function punchOut(db, p, emp, withPhoto = true) {
   return {
     id: p.id, type: p.type, at: p.at, work_date: p.work_date, lat: p.lat, lng: p.lng, accuracy: p.accuracy, site: p.site,
-    photo_url: await db.signed('selfies', p.photo),
+    photo_url: withPhoto ? await db.signed('selfies', p.photo) : null,
     employee_id: p.employee_id, name: emp ? emp.name : '—', phone: emp ? emp.phone : null,
+    national_id: emp ? emp.national_id || null : null,
   };
 }
 
 /* ───────── employee actions ───────── */
 const actions = {
+  // Sign in with national ID / Iqama (10 digits) + PIN. An employee whose ID has not been
+  // added yet can still sign in with the mobile number they were registered with.
   async emp_login(db, a) {
-    const key = phoneKey(a.p_phone);
-    const ident = 'emp:' + (key || 'invalid');
+    const raw = digits(a.p_id != null ? a.p_id : a.p_phone);
+    const ident = 'emp:' + (raw.slice(-10) || 'invalid');
     await checkRate(db, ident, 6, 10 * 60e3);
-    const e = key ? await db.one('employees', `phone_key=eq.${q(key)}&select=*`) : null;
-    if (!e || !Number(e.active) || !(await verifySecret(String(a.p_pin || ''), e.pin_hash))) {
+    let e = null;
+    if (/^\d{10}$/.test(raw)) e = await db.one('employees', `national_id=eq.${raw}&select=*`);
+    if (!e && phoneKey(raw)) {
+      const byPhone = await db.one('employees', `phone_key=eq.${phoneKey(raw)}&select=*`);
+      if (byPhone && !byPhone.national_id) e = byPhone;
+    }
+    if (!e || !Number(e.active) || !(await verifySecret(digits(a.p_pin), e.pin_hash))) {
       await recordFail(db, ident);
       throw new Fail('invalid_login', 401);
     }
@@ -365,12 +451,57 @@ const actions = {
   async admin_login(db, a) {
     await checkRate(db, 'admin', 8, 15 * 60e3);
     const s = await settings(db, true);
-    if (!(await verifySecret(String(a.p_password || ''), s.admin_pass_hash))) {
+    const okPass = await verifySecret(String(a.p_password || ''), s.admin_pass_hash);
+    if (!okPass || !sameUser(a.p_username, s.admin_username)) {
       await recordFail(db, 'admin');
       throw new Fail('invalid_login', 401);
     }
     await clearFails(db, 'admin');
     return { token: await newSession(db, 'admin', null, 7 * 86400e3) };
+  },
+
+  // Forgot password: username + the one-time recovery code (created in Settings) sets a new
+  // password. The used code stops working and a fresh one is returned to be saved.
+  async admin_recover(db, a) {
+    await checkRate(db, 'admin_recover', 5, 30 * 60e3);
+    const s = await settings(db, true);
+    const code = cleanRecoveryCode(a.p_code);
+    const ok = s.recovery_hash && code.length === 12 && (await verifySecret(code, s.recovery_hash)) && sameUser(a.p_username, s.admin_username);
+    if (!ok) { await recordFail(db, 'admin_recover'); throw new Fail('invalid_recovery', 401); }
+    const pass = String(a.p_new_password || '');
+    if (pass.length < 6) throw new Fail('weak_password');
+    const next = newRecoveryCode();
+    await db.update('settings', 'id=eq.1', { admin_pass_hash: await hashSecret(pass), recovery_hash: await hashSecret(cleanRecoveryCode(next)) });
+    settingsCache = null;
+    await Promise.all([db.remove('sessions', 'kind=eq.admin'), clearFails(db, 'admin_recover'), clearFails(db, 'admin')]);
+    return { ok: true, recovery_code: next };
+  },
+
+  // Changing the password needs the current password; other devices are signed out.
+  async admin_change_password(db, a) {
+    const sess = await requireAdmin(db, a.p_token);
+    await checkRate(db, 'admin_pw', 8, 15 * 60e3);
+    const s = await settings(db, true);
+    if (!(await verifySecret(String(a.p_current || ''), s.admin_pass_hash))) { await recordFail(db, 'admin_pw'); throw new Fail('wrong_password', 401); }
+    const pass = String(a.p_new || '');
+    if (pass.length < 6) throw new Fail('weak_password');
+    await db.update('settings', 'id=eq.1', { admin_pass_hash: await hashSecret(pass) });
+    settingsCache = null;
+    await Promise.all([db.remove('sessions', `kind=eq.admin&token_hash=neq.${sess.token_hash}`), clearFails(db, 'admin_pw')]);
+    return { ok: true };
+  },
+
+  // Creates (or replaces) the recovery code. It is returned once and only its hash is stored.
+  async admin_new_recovery_code(db, a) {
+    await requireAdmin(db, a.p_token);
+    await checkRate(db, 'admin_pw', 8, 15 * 60e3);
+    const s = await settings(db, true);
+    if (!(await verifySecret(String(a.p_password || ''), s.admin_pass_hash))) { await recordFail(db, 'admin_pw'); throw new Fail('wrong_password', 401); }
+    const code = newRecoveryCode();
+    await db.update('settings', 'id=eq.1', { recovery_hash: await hashSecret(cleanRecoveryCode(code)) });
+    settingsCache = null;
+    await clearFails(db, 'admin_pw');
+    return { ok: true, recovery_code: code };
   },
 
   async admin_logout(db, a) {
@@ -390,7 +521,7 @@ const actions = {
     const rows = await Promise.all(emps.map(async (e) => {
       const r = att.find((x) => x.employee_id === e.id && x.work_date === date);
       return {
-        id: e.id, code: e.code, name: e.name, phone: e.phone, department: e.department, job_title: e.job_title,
+        id: e.id, code: e.code, name: e.name, national_id: e.national_id || null, phone: e.phone, department: e.department, job_title: e.job_title,
         shift_start: e.shift_start, shift_end: e.shift_end, status: r ? r.status : 'absent',
         ...(r ? await recordOut(db, r) : { attendance_id: null, check_in: null, check_out: null }),
       };
@@ -410,45 +541,77 @@ const actions = {
     const [, emps, s] = await Promise.all([requireAdmin(db, a.p_token), db.select('employees', 'select=*&order=created_at.asc'), settings(db)]);
     return {
       employees: await Promise.all(emps.map(async (e) => ({ ...empOut(e), pin: await decryptPin(db, e.pin_enc) }))),
-      settings: { company_name: s.company_name, timezone: s.timezone, grace_minutes: Number(s.grace_minutes) },
+      settings: {
+        company_name: s.company_name, timezone: s.timezone, grace_minutes: Number(s.grace_minutes),
+        company_email: s.company_email || '', company_phone: s.company_phone || '',
+        admin_username: s.admin_username, has_recovery_code: !!s.recovery_hash,
+        weekend_days: String(s.weekend_days == null ? '5' : s.weekend_days).split(',').filter((x) => x !== '').map(Number),
+      },
     };
   },
 
+  // Create (no id) or update (with id; only the fields sent are changed).
   async admin_save_employee(db, a) {
     await requireAdmin(db, a.p_token);
     const p = a.p || {};
     const id = str(p.id, 64);
-    const name = str(p.name), phone = str(p.phone, 30), key = phoneKey(p.phone);
-    if (!name) throw new Fail('missing_fields');
-    if (!key) throw new Fail('bad_phone');
-    const pin = str(p.pin, 20);
-    if (pin !== null && !/^\d{4,8}$/.test(pin)) throw new Fail('bad_pin');
-    if (!id && pin === null) throw new Fail('bad_pin');
-    const dupPhone = await db.one('employees', `phone_key=eq.${q(key)}&select=id`);
-    if (dupPhone && dupPhone.id !== id) throw new Fail('duplicate_phone');
-    let code = str(p.code, 40);
-    if (!code) {
-      const all = await db.select('employees', 'select=code');
-      code = String(Math.max(1000, ...all.map((x) => Number(x.code) || 0)) + 1);
-    }
-    const dup = await db.one('employees', `code=eq.${q(code)}&select=id`);
-    if (dup && dup.id !== id) throw new Fail('duplicate_code');
-    const row = {
-      code, name, phone, phone_key: key, job_title: str(p.job_title), department: str(p.department),
-      shift_start: validHm(p.shift_start) ? p.shift_start.slice(0, 5) : '08:00',
-      shift_end: validHm(p.shift_end) ? p.shift_end.slice(0, 5) : '16:00',
-      active: p.active === false || p.active === 'false' ? 0 : 1,
-    };
-    if (pin !== null) { row.pin_hash = await hashSecret(pin); row.pin_enc = await encryptPin(db, pin); }
+    const all = await db.select('employees', `select=${EMP_COLS}`);
+    let cur = null;
+    if (id) { cur = await db.one('employees', `id=eq.${q(id)}&select=*`); if (!cur) throw new Fail('not_found', 404); }
+    const row = await employeeRow(db, p, cur, all);
+    const pin = row._pin || null; delete row._pin;
     let saved;
-    if (!id) {
-      saved = await db.insert('employees', { id: uuid(), created_at: nowIso(), ...row });
-    } else {
-      [saved] = await db.update('employees', `id=eq.${q(id)}`, row);
-      if (!saved) throw new Fail('not_found', 404);
-      if (pin !== null || !row.active) await db.remove('sessions', `employee_id=eq.${q(id)}`);
+    if (!cur) saved = await db.insert('employees', { id: uuid(), created_at: nowIso(), ...row });
+    else {
+      saved = Object.keys(row).length ? (await db.update('employees', `id=eq.${q(id)}`, row))[0] : cur;
+      if (pin || row.active === 0) await db.remove('sessions', `employee_id=eq.${q(id)}`);
     }
-    return { ...empOut(saved), pin: pin !== null ? pin : await decryptPin(db, saved.pin_enc) };
+    return { ...empOut(saved), pin: pin || await decryptPin(db, saved.pin_enc) };
+  },
+
+  // Adds or updates many employees from a spreadsheet (up to 60 rows per call). A row matches an
+  // existing employee by national ID, or by mobile when that employee has no ID yet.
+  async admin_import_employees(db, a) {
+    await requireAdmin(db, a.p_token);
+    const rows = Array.isArray(a.p_rows) ? a.p_rows.slice(0, 60) : [];
+    const all = await db.select('employees', 'select=*');
+    const jobs = [];
+    const results = [];
+    const seen = new Set();
+    for (let i = 0; i < rows.length; i++) {
+      const p = rows[i] && typeof rows[i] === 'object' ? { ...rows[i] } : {};
+      try {
+        const nid = digits(p.national_id), key = p.phone ? phoneKey(p.phone) : null;
+        if (nid && seen.has(nid)) throw new Fail('duplicate_national_id'); // the same ID twice in one file
+        if (nid) seen.add(nid);
+        const cur = (nid && all.find((x) => x.national_id === nid)) || (key && all.find((x) => !x.national_id && x.phone_key === key)) || null;
+        if (!cur && !String(p.pin || '').trim()) p.pin = randomPin();
+        if (cur) for (const k of Object.keys(p)) if (p[k] === '' || p[k] == null) delete p[k]; // blank cells keep current values
+        const row = await employeeRow(db, p, cur, all);
+        delete row._pin;
+        const id = cur ? cur.id : uuid();
+        if (cur) Object.assign(cur, row); else all.push({ id, ...row });
+        jobs.push({ i, id, cur: !!cur, row });
+        results[i] = { ok: true, action: cur ? 'updated' : 'created' };
+      } catch (err) {
+        results[i] = { ok: false, error: err instanceof Fail ? err.message : 'server_error' };
+      }
+    }
+    const written = await pool(jobs, 6, (j) => (j.cur
+      ? (Object.keys(j.row).length ? db.update('employees', `id=eq.${q(j.id)}`, j.row) : null)
+      : db.insert('employees', { id: j.id, created_at: nowIso(), ...j.row })));
+    written.forEach((w, k) => { if (!w.ok) results[jobs[k].i] = { ok: false, error: w.error instanceof Fail ? w.error.message : 'server_error' }; });
+    return { results };
+  },
+
+  // Sets the same working hours for many employees at once.
+  async admin_bulk_hours(db, a) {
+    await requireAdmin(db, a.p_token);
+    const ids = (Array.isArray(a.p_ids) ? a.p_ids : []).map((x) => String(x)).filter((x) => /^[\w-]{1,64}$/.test(x)).slice(0, 500);
+    if (!ids.length || !validHm(String(a.p_shift_start)) || !validHm(String(a.p_shift_end))) throw new Fail('missing_fields');
+    const patch = { shift_start: String(a.p_shift_start).slice(0, 5), shift_end: String(a.p_shift_end).slice(0, 5) };
+    const done = await pool(ids, 8, (id) => db.update('employees', `id=eq.${q(id)}`, patch));
+    return { ok: true, updated: done.filter((d) => d.ok && d.value && d.value.length).length };
   },
 
   // Sets a new PIN (the given one, or a random 4-digit PIN) and signs the employee out everywhere.
@@ -496,14 +659,15 @@ const actions = {
   // Every print ever (newest first), with photo and location. Page with p_before (the last `at` seen).
   async admin_punches(db, a) {
     await requireAdmin(db, a.p_token);
-    const limit = Math.min(100, Math.max(1, Math.round(Number(a.p_limit) || 40)));
+    const withPhotos = a.p_photos !== false; // exports skip photo links and may ask for bigger pages
+    const limit = Math.min(withPhotos ? 100 : 500, Math.max(1, Math.round(Number(a.p_limit) || 40)));
     let query = `select=*&order=at.desc&limit=${limit}`;
     if (validDate(a.p_from)) query += `&work_date=gte.${a.p_from}`;
     if (validDate(a.p_to)) query += `&work_date=lte.${a.p_to}`;
     if (a.p_employee) query += `&employee_id=eq.${q(String(a.p_employee))}`;
     if (a.p_before && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(a.p_before)) query += `&at=lt.${q(a.p_before)}`;
-    const [prints, emps] = await Promise.all([db.select('punches', query), db.select('employees', 'select=id,name,phone')]);
-    const items = await Promise.all(prints.map((p) => punchOut(db, p, emps.find((e) => e.id === p.employee_id))));
+    const [prints, emps] = await Promise.all([db.select('punches', query), db.select('employees', 'select=id,name,phone,national_id')]);
+    const items = await Promise.all(prints.map((p) => punchOut(db, p, emps.find((e) => e.id === p.employee_id), withPhotos)));
     return { items, next_before: prints.length === limit ? prints[prints.length - 1].at : null };
   },
 
@@ -545,7 +709,7 @@ const actions = {
   },
 
   async admin_save_settings(db, a) {
-    const s = await requireAdmin(db, a.p_token);
+    await requireAdmin(db, a.p_token);
     const p = a.p || {};
     const patch = {};
     if (str(p.company_name)) patch.company_name = str(p.company_name);
@@ -558,13 +722,25 @@ const actions = {
       if (!isFinite(g) || g < 0 || g > 240) throw new Fail('missing_fields');
       patch.grace_minutes = g;
     }
-    if (p.new_password) {
-      if (String(p.new_password).length < 6) throw new Fail('weak_password');
-      patch.admin_pass_hash = await hashSecret(String(p.new_password));
+    if (p.company_email !== undefined) {
+      const email = str(p.company_email, 120);
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Fail('bad_email');
+      patch.company_email = email;
     }
+    if (p.company_phone !== undefined) patch.company_phone = str(p.company_phone, 30);
+    if (p.admin_username !== undefined) {
+      const user = String(p.admin_username || '').trim();
+      if (!/^[A-Za-z0-9._@-]{3,40}$/.test(user)) throw new Fail('bad_username');
+      patch.admin_username = user;
+    }
+    if (p.weekend_days !== undefined) {
+      const days = (Array.isArray(p.weekend_days) ? p.weekend_days : String(p.weekend_days).split(','))
+        .map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6);
+      patch.weekend_days = Array.from(new Set(days)).sort().join(',');
+    }
+    // The password is changed with admin_change_password (needs the current password).
     if (Object.keys(patch).length) await db.update('settings', 'id=eq.1', patch);
     settingsCache = null;
-    if (patch.admin_pass_hash) await db.remove('sessions', `kind=eq.admin&token_hash=neq.${s.token_hash}`);
     return { ok: true };
   },
 };

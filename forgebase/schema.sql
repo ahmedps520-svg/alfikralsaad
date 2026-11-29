@@ -10,7 +10,12 @@ CREATE TABLE IF NOT EXISTS settings (
   company_name TEXT NOT NULL DEFAULT 'الفكر الصاعد',
   timezone TEXT NOT NULL DEFAULT 'Asia/Riyadh',
   grace_minutes INTEGER NOT NULL DEFAULT 15,
-  admin_pass_hash TEXT
+  weekend_days TEXT NOT NULL DEFAULT '5',          -- weekly days off, 0=Sunday … 6=Saturday (used by reports)
+  company_email TEXT,
+  company_phone TEXT,
+  admin_username TEXT NOT NULL DEFAULT 'AlfikrAlsaad',
+  admin_pass_hash TEXT,                            -- PBKDF2 hash
+  recovery_hash TEXT                               -- PBKDF2 hash of the one-time recovery code
 );
 INSERT OR IGNORE INTO settings (id) VALUES (1);
 
@@ -18,8 +23,9 @@ CREATE TABLE IF NOT EXISTS employees (
   id TEXT PRIMARY KEY,
   code TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
-  phone TEXT,               -- as typed by the admin, e.g. 0501234567
-  phone_key TEXT UNIQUE,    -- last 9 digits, used for login (05.., +9665.., 9665.. all match)
+  national_id TEXT UNIQUE,  -- national ID / Iqama (10 digits): the employee's sign-in number
+  phone TEXT,               -- contact mobile (WhatsApp reminders), e.g. 0501234567
+  phone_key TEXT UNIQUE,    -- last 9 digits of the mobile; sign-in fallback while national_id is empty
   job_title TEXT,
   department TEXT,
   pin_hash TEXT NOT NULL,   -- PBKDF2 hash, used for sign-in

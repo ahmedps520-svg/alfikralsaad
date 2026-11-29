@@ -8,6 +8,11 @@
 
   document.querySelectorAll('[data-icon]').forEach((el) => { el.outerHTML = F.ICONS[el.dataset.icon]; });
 
+  const toDigits = (v) => String(v || '')
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/\D/g, '');
+
   /* ───────── boot ───────── */
   async function boot() {
     if (!state.token) return showLogin();
@@ -32,9 +37,9 @@
     $('#app').classList.add('hidden');
     $('#tabbar').classList.add('hidden');
     $('#login').classList.remove('hidden');
-    const saved = F.store.get('fikr.emp.phone');
-    if (saved) { $('#phone').value = saved; }
-    setTimeout(() => (saved ? $('#pin') : $('#phone')).focus(), 400);
+    const saved = F.store.get('fikr.emp.login') || F.store.get('fikr.emp.phone');
+    if (saved) { $('#loginId').value = saved; }
+    setTimeout(() => (saved ? $('#pin') : $('#loginId')).focus(), 400);
   }
 
   function showApp() {
@@ -48,15 +53,23 @@
   $('#loginForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const btn = $('#loginBtn');
-    const phone = $('#phone').value.trim();
-    const pin = $('#pin').value.trim();
-    if (!phone || !pin) return;
+    // National ID / Iqama number (10 digits). Arabic numerals are accepted.
+    const loginId = toDigits($('#loginId').value);
+    const pin = toDigits($('#pin').value);
+    if (!loginId || !pin) return;
+    if (loginId.length < 9) {
+      const card = $('.auth-card');
+      card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+      F.toast(F.errorText({ code: 'bad_national_id' }), 'bad');
+      return $('#loginId').focus();
+    }
     F.busy(btn, true);
     try {
-      const r = await F.rpc('alfikr_emp_login', { p_phone: phone, p_pin: pin });
+      const r = await F.rpc('alfikr_emp_login', { p_id: loginId, p_pin: pin });
       state.token = r.token;
       F.store.set(TOKEN_KEY, r.token);
-      F.store.set('fikr.emp.phone', phone);
+      F.store.set('fikr.emp.login', loginId);
+      F.store.del('fikr.emp.phone');
       await loadMe();
       $('#pin').value = '';
       showApp();
@@ -64,7 +77,7 @@
     } catch (e) {
       const card = $('.auth-card');
       card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
-      F.toast(F.errorText(e), 'bad');
+      F.toast(e.code === 'invalid_login' ? 'رقم الهوية / الإقامة أو الرمز السري غير صحيح' : F.errorText(e), 'bad');
       F.vibrate([30, 40, 30]);
     } finally {
       F.busy(btn, false);
@@ -592,6 +605,7 @@
     </header>
     <div class="page">
       <div class="card lift">
+        ${kv('رقم الهوية / الإقامة', e.national_id ? `<span class="num">${F.esc(e.national_id)}</span>` : '')}
         ${kv('الجوال', e.phone ? `<span class="num">${F.esc(e.phone)}</span>` : '')}
         ${kv('الرقم الوظيفي', `<span class="num">${F.esc(e.code)}</span>`)}
         ${kv('الجهة', F.esc(me.company))}

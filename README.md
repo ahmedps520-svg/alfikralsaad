@@ -9,7 +9,7 @@ A simple, Arabic-first, phone-first attendance app. Employees confirm they arriv
 ## Features
 
 **Employees (phone)**
-- Sign in with their **mobile number** and a numeric PIN. `05…`, `+9665…` and `9665…` all work.
+- Sign in with their **national ID / Iqama number** (10 digits) and a numeric PIN. Arabic numerals are accepted. An employee whose ID has not been added yet can still sign in with their mobile number.
 - One big button: **check in**, then it becomes an orange **check out** (leave work). Employees can check in and out several times a day, e.g. when moving to another site. Today's prints appear as a timeline, and hours worked add up across all periods.
 - **Proof of presence (works at any site):** every check-in and check-out needs
   1. a **live selfie** taken with the in-app front camera (no gallery uploads), stamped with the time and GPS position;
@@ -20,11 +20,12 @@ A simple, Arabic-first, phone-first attendance app. Employees confirm they arriv
 - Can be installed to the home screen (PWA manifest), with light and dark mode.
 
 **Admin**
-- Today's dashboard: attendance rate, present, late, absent and checked-out counts, and a 7-day chart. Each employee shows their check-in selfie and site. Tap a row to see the **check-in and check-out selfies, times, sites, GPS accuracy and map links**. Refreshes automatically every 30 seconds.
-- Employees: a list of every employee's **name, mobile number and PIN**. Tap the eye or "Show PINs" to reveal them, and the key button to **reset a PIN**, which signs the employee out everywhere and shares the new PIN. You can also add, edit, suspend or delete employees and set their shift times.
-- **All prints:** every check-in and check-out ever made, newest first, with photo, time, site, GPS accuracy and a map link. Filter by employee and dates (leave them empty for all time), load more, open any print full-size, and export everything to Excel (CSV).
+- **Sign-in:** username + password, with a show-password button. **Forgot password** works with a one-time recovery code that the admin creates in Settings (only its hash is stored). Changing the password needs the current one.
+- **Today:** attendance rate, present, late, absent and checked-out counts, and a 7-day chart. Filter by department, site and status, send an absent employee a **WhatsApp reminder**, and **print the daily sheet**. Tap a row for every print of that day with selfies and map links. Refreshes every 30 seconds.
+- **Employees:** name, ID number, contact mobile and PIN for everyone, with filters by department and status. Tap an employee to change their working hours, or use **Bulk hours** to set the same hours for many at once. **Export to Excel**, and **import from Excel/CSV** to add or update many employees (with a template, a preview and per-row errors). Reset PINs and share sign-in details straight to the employee's WhatsApp.
+- **Prints:** every check-in and check-out ever, with photo, time, site, GPS accuracy and map link. Quick ranges (today, this week, this month…), and audit filters for **forgotten check-outs** and **weak GPS**. Three reports for the chosen range: an **Excel attendance file** (check-in/check-out pairs plus every print), a **payroll summary** (working, present, absent and late days, late minutes, hours worked, overtime, forgotten check-outs) and a **printable report**.
 - **Safety papers:** every PDF uploaded by employees, newest first, filterable by employee. You can open, view the details of and delete each one.
-- Settings: company name, time zone, late grace minutes, and the admin password.
+- **Settings:** company name, phone and email (shown on printed sheets), time zone, late grace minutes, weekly days off, admin username, password and recovery code.
 
 ## Languages
 
@@ -38,6 +39,8 @@ The backend is [ForgeBase](https://forgebase.art/docs), project **Alfikr Alsaad*
 
 - The SQLite tables are defined in `forgebase/schema.sql`. Each one has row-level security on and **no policies**, so the public anon key can't read or write them directly.
 - `forgebase/functions/api/index.js` holds the code for the `api` edge function, which is the only way in. It checks employee PINs and the admin password (stored as PBKDF2 hashes) and session tokens (stored as SHA-256 hashes), and rate-limits repeated failed logins. It also refuses any check-in without a real selfie image and a GPS position.
+- `assets/xlsx.js` writes and reads Excel files in the browser with no external library; `assets/admin-reports.js` builds the Excel exports, the payroll summary, the import and the printed sheets.
+- The admin password and recovery code are stored as PBKDF2 hashes, and repeated wrong attempts are locked out for a while.
 - PINs are stored twice: as a PBKDF2 hash for sign-in, and AES-GCM encrypted (key in the `PIN_KEY` project secret) so the admin can view them.
 - Every print is a row in `punches`, and `attendance` keeps the daily summary.
 - Selfies live in the **private** storage bucket `selfies`, and safety-paper PDFs (built on the phone by `assets/pdf.js`) live in the private bucket `documents`, listed in the `documents` table. The admin dashboard gets signed links that expire after one hour.
