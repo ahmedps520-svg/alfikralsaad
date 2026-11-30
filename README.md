@@ -40,7 +40,7 @@ The backend is [ForgeBase](https://forgebase.art/docs), project **Alfikr Alsaad*
 - The SQLite tables are defined in `forgebase/schema.sql`. Each one has row-level security on and **no policies**, so the public anon key can't read or write them directly.
 - `forgebase/functions/api/index.js` holds the code for the `api` edge function, which is the only way in. It checks employee PINs and the admin password (stored as PBKDF2 hashes) and session tokens (stored as SHA-256 hashes), and rate-limits repeated failed logins. It also refuses any check-in without a real selfie image and a GPS position.
 - `assets/xlsx.js` writes and reads Excel files in the browser with no external library; `assets/admin-reports.js` builds the Excel exports, the payroll summary, the import and the printed sheets.
-- Recovery emails go through ForgeBase's email API (`EMAIL_API_KEY` project secret). They are only delivered once email sending is switched on for the project in ForgeBase (it starts in "local mailbox" mode).
+- Recovery emails go through ForgeBase's email API (`EMAIL_API_KEY` project secret). The project sends with ForgeBase's **Platform SMTP** (the Gmail account set in ForgeBase settings); `EMAIL_FROM_ADDRESS` is that mailbox, and the company name is shown as the sender.
 - The admin password and recovery code are stored as PBKDF2 hashes, and repeated wrong attempts are locked out for a while.
 - PINs are stored twice: as a PBKDF2 hash for sign-in, and AES-GCM encrypted (key in the `PIN_KEY` project secret) so the admin can view them.
 - Every print is a row in `punches`, and `attendance` keeps the daily summary.

@@ -93,12 +93,15 @@ async function pool(items, limit, fn) {
 }
 // Sends an email through ForgeBase's email API (the key is the EMAIL_API_KEY project secret).
 // Returns the delivery status: stored_locally, accepted, delivered, ... (see ForgeBase docs).
-async function sendEmail(env, { to, subject, text, html }) {
+// EMAIL_FROM_ADDRESS (project env var) is the sending mailbox; the company name is shown as the sender.
+async function sendEmail(env, { to, subject, text, html, fromName }) {
   if (!env.EMAIL_API_KEY) throw new Fail('email_failed', 500);
+  const name = String(fromName || '').replace(/[<>"\r\n]/g, '').trim();
+  const from = env.EMAIL_FROM_ADDRESS ? (name ? `${name} <${env.EMAIL_FROM_ADDRESS}>` : env.EMAIL_FROM_ADDRESS) : undefined;
   const res = await fetch(`${new URL(env.FORGEBASE_URL).origin}/api/v1/emails`, {
     method: 'POST',
     headers: { authorization: `Bearer ${env.EMAIL_API_KEY}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ to, subject, text, html }),
+    body: JSON.stringify({ to, subject, text, html, from }),
   });
   const d = await res.json().catch(() => ({}));
   if (!res.ok) { console.error('email failed', res.status, JSON.stringify(d).slice(0, 300)); throw new Fail('email_failed', 502); }
@@ -524,7 +527,7 @@ const actions = {
       email_code_hash: await hashSecret(code), email_code_expires: addMs(10 * 60e3), email_code_tries: 0,
     });
     settingsCache = null;
-    const status = await sendEmail(db.env, { to: s.company_email, ...codeEmail(s, code, 10) });
+    const status = await sendEmail(db.env, { to: s.company_email, fromName: s.company_name, ...codeEmail(s, code, 10) });
     return { ok: true, email: maskEmail(s.company_email), delivery: status };
   },
 
@@ -558,7 +561,7 @@ const actions = {
     if (!s.company_email) throw new Fail('no_company_email');
     const company = s.company_name || 'الفكر الصاعد';
     const status = await sendEmail(db.env, {
-      to: s.company_email,
+      to: s.company_email, fromName: company,
       subject: `رسالة تجريبية | ${company}`,
       text: `${company}\n\nهذه رسالة تجريبية من لوحة تحكم الحضور. وصولها يعني أن رموز استرداد كلمة المرور ستصل إلى هذا الإيميل.\n\nThis is a test message from the attendance dashboard. If you got it, password recovery codes will reach this inbox.`,
     });
