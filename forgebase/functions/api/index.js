@@ -114,19 +114,122 @@ function maskEmail(e) {
   return (u.length <= 2 ? u[0] + '*' : u[0] + '*'.repeat(Math.min(6, u.length - 2)) + u[u.length - 1]) + '@' + d;
 }
 const escHtml = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/* ── Branded emails ──
+   Table layout with inline styles so it looks the same in Gmail, Outlook, Apple Mail and phone apps.
+   The logo is a PNG on the GitHub Pages site (email apps do not show SVG). */
+const SITE_URL = 'https://ahmedps520-svg.github.io/alfikralsaad/';
+const MAIL_FONT = "Tahoma,'Segoe UI',Arial,sans-serif";
+const MAIL_C = { brand: '#0f766e', ink: '#10201e', muted: '#62746f', line: '#e3ebe9', bg: '#eef3f2', gold: '#d9a13b' };
+function mailTime(s) {
+  try {
+    return new Intl.DateTimeFormat('ar-u-ca-gregory-nu-latn', { timeZone: s.timezone || 'Asia/Riyadh', dateStyle: 'full', timeStyle: 'short' }).format(new Date());
+  } catch { return new Date().toISOString().slice(0, 16).replace('T', ' '); }
+}
+// rows: [label, value] pairs shown as a small details table.
+function mailDetails(rows) {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;border:1px solid ${MAIL_C.line};border-radius:14px;background:#f7faf9">
+${rows.map(([k, v], i) => `<tr><td style="padding:12px 16px;${i ? `border-top:1px solid ${MAIL_C.line};` : ''}font:13px ${MAIL_FONT};color:${MAIL_C.muted};white-space:nowrap" width="1%">${escHtml(k)}</td><td style="padding:12px 16px;${i ? `border-top:1px solid ${MAIL_C.line};` : ''}font:bold 14px ${MAIL_FONT};color:${MAIL_C.ink};text-align:left" dir="auto">${escHtml(v)}</td></tr>`).join('')}
+</table>`;
+}
+function mailLayout(s, { title, preheader, badge, badgeColor, bodyHtml, enHtml }) {
+  const company = escHtml(s.company_name || 'الفكر الصاعد');
+  const contact = [s.company_phone && `<a href="tel:${escHtml(String(s.company_phone).replace(/[^\d+]/g, ''))}" style="color:${MAIL_C.muted};text-decoration:none" dir="ltr">${escHtml(s.company_phone)}</a>`,
+    s.company_email && `<a href="mailto:${escHtml(s.company_email)}" style="color:${MAIL_C.muted};text-decoration:none" dir="ltr">${escHtml(s.company_email)}</a>`].filter(Boolean).join(' &nbsp;•&nbsp; ');
+  const bc = badgeColor || MAIL_C.gold;
+  return `<!doctype html>
+<html lang="ar" dir="rtl" xmlns="http://www.w3.org/1999/xhtml">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>${escHtml(title)}</title>
+<style>
+  body{margin:0;padding:0;background:${MAIL_C.bg}}
+  a{color:${MAIL_C.brand}}
+  @media (max-width:600px){
+    .px{padding-left:22px!important;padding-right:22px!important}
+    .code{font-size:34px!important;letter-spacing:7px!important}
+    .h1{font-size:21px!important}
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background:${MAIL_C.bg};-webkit-text-size-adjust:100%">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;mso-hide:all">${escHtml(preheader)}${'&#847;&zwnj;&nbsp;'.repeat(60)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${MAIL_C.bg}">
+<tr><td align="center" style="padding:32px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border:1px solid ${MAIL_C.line};border-radius:22px;border-collapse:separate;overflow:hidden">
+  <tr><td class="px" style="background:${MAIL_C.brand};background-image:linear-gradient(135deg,#14b8a6 0%,#0f766e 55%,#053b37 100%);padding:28px 32px;border-radius:21px 21px 0 0">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td style="padding-left:14px" valign="middle"><img src="${SITE_URL}assets/logo-email.png" width="52" height="52" alt="" style="display:block;border:0;border-radius:15px;box-shadow:0 6px 18px rgba(0,0,0,.18)"></td>
+      <td valign="middle">
+        <div style="font:bold 21px/1.3 ${MAIL_FONT};color:#ffffff">${company}</div>
+        <div style="font:13px/1.5 ${MAIL_FONT};color:#ccfbf1">نظام الحضور والانصراف</div>
+      </td>
+    </tr></table>
+  </td></tr>
+  <tr><td style="height:4px;line-height:4px;font-size:0;background:${MAIL_C.gold};background-image:linear-gradient(90deg,#f5d08a,#d9a13b)">&nbsp;</td></tr>
+  <tr><td class="px" style="padding:32px 32px 8px;text-align:right" dir="rtl">
+    ${badge ? `<div style="margin:0 0 14px"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background:${bc}1f;color:${bc};font:bold 12px ${MAIL_FONT}">${escHtml(badge)}</span></div>` : ''}
+    <h1 class="h1" style="margin:0 0 12px;font:bold 24px/1.4 ${MAIL_FONT};color:${MAIL_C.ink}">${escHtml(title)}</h1>
+    ${bodyHtml}
+  </td></tr>
+  ${enHtml ? `<tr><td class="px" style="padding:8px 32px 28px">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="border-top:1px solid ${MAIL_C.line};padding-top:18px;font:12.5px/1.7 'Segoe UI',Arial,sans-serif;color:${MAIL_C.muted};text-align:left" dir="ltr">${enHtml}</td></tr></table>
+  </td></tr>` : ''}
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px">
+  <tr><td style="padding:22px 16px 8px;text-align:center;font:12px/1.8 ${MAIL_FONT};color:${MAIL_C.muted}" dir="rtl">
+    <div style="font-weight:bold;color:${MAIL_C.ink}">${company}</div>
+    ${contact ? `<div>${contact}</div>` : ''}
+    <div>رسالة آلية من نظام الحضور، يرجى عدم الرد عليها.</div>
+    <div dir="ltr" style="color:#94a3a0">Automated message — please do not reply.</div>
+  </td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>`;
+}
+const mailP = (html) => `<p style="margin:0 0 16px;font:15px/1.8 ${MAIL_FONT};color:#33433f">${html}</p>`;
+const mailNote = (html, color = '#b45309', bg = '#fdf3e2') => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px"><tr><td style="background:${bg};border-right:4px solid ${color};border-radius:12px;padding:14px 16px;font:13.5px/1.8 ${MAIL_FONT};color:#5b4310">${html}</td></tr></table>`;
+
 function codeEmail(s, code, minutes) {
   const company = s.company_name || 'الفكر الصاعد';
   const text = `${company}\n\nرمز استرداد كلمة مرور لوحة التحكم: ${code}\nصالح لمدة ${minutes} دقائق، ولمرة واحدة فقط.\nإذا لم تطلب هذا الرمز فتجاهل هذه الرسالة، ولن يتغير شيء.\n\n—\n\nDashboard password recovery code: ${code}\nValid for ${minutes} minutes, once.\nIf you did not ask for it, ignore this email and nothing will change.`;
-  const html = `<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;max-width:460px;margin:auto;padding:24px;border:1px solid #e3ebe9;border-radius:16px;color:#10201e">
-<p style="margin:0 0 4px;color:#0f766e;font-weight:bold">${escHtml(company)}</p>
-<h2 style="margin:0 0 16px;font-size:18px">رمز استرداد كلمة المرور</h2>
-<p style="margin:0 0 8px">استخدم هذا الرمز لاختيار كلمة مرور جديدة للوحة التحكم:</p>
-<p dir="ltr" style="margin:16px 0;text-align:center;font-size:32px;font-weight:bold;letter-spacing:8px;color:#0f766e">${code}</p>
-<p style="margin:0 0 8px;color:#62746f;font-size:13px">صالح لمدة ${minutes} دقائق ولمرة واحدة فقط. إذا لم تطلب هذا الرمز فتجاهل الرسالة، ولن يتغير شيء.</p>
-<hr style="border:0;border-top:1px solid #e3ebe9;margin:16px 0">
-<p dir="ltr" style="margin:0;color:#62746f;font-size:12px;text-align:left">Dashboard password recovery code: <b>${code}</b> (valid for ${minutes} minutes, once). If you did not ask for it, ignore this email.</p>
-</div>`;
+  const step = (n, t) => `<tr><td width="34" valign="top" style="padding:0 0 10px"><div style="width:24px;height:24px;line-height:24px;border-radius:12px;background:#e6f4f1;color:${MAIL_C.brand};text-align:center;font:bold 12px ${MAIL_FONT}">${n}</div></td><td valign="top" style="padding:2px 0 10px;font:14px/1.6 ${MAIL_FONT};color:#33433f">${t}</td></tr>`;
+  const bodyHtml = `${mailP('طلب أحدهم استرداد كلمة مرور لوحة التحكم. استخدم الرمز التالي لاختيار كلمة مرور جديدة:')}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:4px 0 22px"><tr><td align="center" style="background:#f0fdfa;border:1.5px dashed #5eead4;border-radius:18px;padding:22px 12px">
+  <div style="font:bold 12px ${MAIL_FONT};color:${MAIL_C.muted};letter-spacing:.5px;margin-bottom:6px">رمز التحقق</div>
+  <div class="code" dir="ltr" style="font:bold 40px/1.2 'SF Mono',Menlo,Consolas,'Courier New',monospace;letter-spacing:10px;color:${MAIL_C.brand};padding-left:10px">${code}</div>
+  <div style="margin-top:12px"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background:#ffffff;border:1px solid ${MAIL_C.line};font:12px ${MAIL_FONT};color:${MAIL_C.muted}">⏱ صالح ${minutes} دقائق &nbsp;•&nbsp; يُستخدم مرة واحدة</span></div>
+</td></tr></table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 14px">
+${step(1, 'ارجع إلى صفحة «نسيت كلمة المرور» في لوحة التحكم.')}
+${step(2, 'أدخل الرمز أعلاه كما هو.')}
+${step(3, 'اختر كلمة مرور جديدة، وسيتم تسجيل الخروج من جميع الأجهزة.')}
+</table>
+${mailNote('<b>لم تطلب هذا الرمز؟</b> تجاهل الرسالة ولن يتغير شيء في حسابك. لا تشارك الرمز مع أي شخص، حتى لو ادّعى أنه من الدعم الفني.')}`;
+  const enHtml = `<b style="color:${MAIL_C.ink}">Password recovery code:</b> <b dir="ltr" style="color:${MAIL_C.brand};letter-spacing:2px">${code}</b><br>Valid for ${minutes} minutes and can be used once. If you did not ask for it, ignore this email — nothing will change. Never share this code.`;
+  const html = mailLayout(s, { title: 'رمز استرداد كلمة المرور', preheader: `رمزك ${code} — صالح ${minutes} دقائق`, badge: 'أمان الحساب', bodyHtml, enHtml });
   return { subject: `${code} — رمز استرداد كلمة المرور | ${company}`, text, html };
+}
+
+function testEmail(s) {
+  const company = s.company_name || 'الفكر الصاعد';
+  const when = mailTime(s);
+  const text = `${company}\n\nهذه رسالة تجريبية من لوحة تحكم الحضور. وصولها يعني أن رموز استرداد كلمة المرور ستصل إلى هذا الإيميل.\nوقت الإرسال: ${when}\n\nThis is a test message from the attendance dashboard. If you got it, password recovery codes will reach this inbox.`;
+  const bodyHtml = `${mailP('وصلت هذه الرسالة من لوحة تحكم الحضور، وهذا يعني أن إعداد البريد يعمل بشكل صحيح وأن <b>رموز استرداد كلمة المرور ستصل إلى هذا الإيميل</b>.')}
+<div style="margin:4px 0 22px">${mailDetails([['المرسل', company], ['المستلم', s.company_email || ''], ['وقت الإرسال', when]])}</div>
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px"><tr><td style="border-radius:12px;background:${MAIL_C.brand};background-image:linear-gradient(135deg,#14b8a6,#0f766e)">
+  <a href="${SITE_URL}admin.html" style="display:inline-block;padding:13px 26px;font:bold 15px ${MAIL_FONT};color:#ffffff;text-decoration:none;border-radius:12px">فتح لوحة التحكم ←</a>
+</td></tr></table>
+${mailNote('لا حاجة لأي إجراء. يمكنك حذف هذه الرسالة.', MAIL_C.brand, '#ecfdf8').replace('#5b4310', '#134e48')}`;
+  const enHtml = `<b style="color:${MAIL_C.ink}">Test email received ✓</b><br>This message came from your attendance dashboard. Email is set up correctly, so password recovery codes will reach this inbox. No action needed.`;
+  const html = mailLayout(s, { title: 'إيميل الشركة جاهز ✓', preheader: 'البريد يعمل — رموز استرداد كلمة المرور ستصل إلى هذا الإيميل', badge: 'رسالة تجريبية', badgeColor: '#16a34a', bodyHtml, enHtml });
+  return { subject: `✓ رسالة تجريبية | ${company}`, text, html };
 }
 
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -559,12 +662,7 @@ const actions = {
     await recordFail(db, 'admin_test_email');
     const s = await settings(db, true);
     if (!s.company_email) throw new Fail('no_company_email');
-    const company = s.company_name || 'الفكر الصاعد';
-    const status = await sendEmail(db.env, {
-      to: s.company_email, fromName: company,
-      subject: `رسالة تجريبية | ${company}`,
-      text: `${company}\n\nهذه رسالة تجريبية من لوحة تحكم الحضور. وصولها يعني أن رموز استرداد كلمة المرور ستصل إلى هذا الإيميل.\n\nThis is a test message from the attendance dashboard. If you got it, password recovery codes will reach this inbox.`,
-    });
+    const status = await sendEmail(db.env, { to: s.company_email, fromName: s.company_name, ...testEmail(s) });
     return { ok: true, email: s.company_email, delivery: status };
   },
 
