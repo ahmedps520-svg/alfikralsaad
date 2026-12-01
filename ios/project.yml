@@ -1,0 +1,49 @@
+name: Alfikr
+options:
+  bundleIdPrefix: art.alfikr
+  deploymentTarget:
+    iOS: "15.0"
+  developmentLanguage: ar
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Alfikr:
+    type: application
+    platform: iOS
+    sources:
+      - Alfikr
+    scheme: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: art.alfikr.attendance
+        PRODUCT_NAME: Alfikr
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_BITCODE: NO
+    info:
+      path: Alfikr/Info.plist
+      properties:
+        CFBundleDisplayName: الفكر الصاعد
+        CFBundleName: Alfikr
+        CFBundleDevelopmentRegion: ar
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleLocalizations: [ar, en]
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIViewControllerBasedStatusBarAppearance: false
+        UIBackgroundModes: [location]
+        NSLocationWhenInUseUsageDescription: "يستخدم التطبيق موقعك لتسجيل الحضور والانصراف، ولمشاركة موقعك مع جهة العمل أثناء الدوام فقط (من تسجيل الحضور حتى الانصراف). Your location is used for check-in/out and shared with your employer only during your shift."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "اسمح «دائماً» لتستمر مشاركة موقعك أثناء الدوام حتى لو أُغلق التطبيق. لا تتم مشاركة أي موقع خارج الدوام. Allow Always so sharing continues during your shift if the app is closed. Nothing is shared outside your shift."
+        NSCameraUsageDescription: "تُستخدم الكاميرا لالتقاط صورة سيلفي عند البصمة ولتصوير أوراق السلامة. The camera takes your check-in selfie and photographs safety papers."
+        NSPhotoLibraryUsageDescription: "لاختيار صور أوراق السلامة من ألبوم الصور. To pick safety-paper photos from your library."

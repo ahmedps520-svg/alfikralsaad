@@ -22,7 +22,7 @@ jobs:
       - name: Assemble site (only the web files — not android/ or forgebase/ sources)
         run: |
           rm -rf _site && mkdir _site
-          cp index.html admin.html manifest.webmanifest .nojekyll _site/
+          cp index.html admin.html privacy.html manifest.webmanifest .nojekyll _site/
           cp -r assets _site/
       - name: Publish _site to gh-pages
         run: |

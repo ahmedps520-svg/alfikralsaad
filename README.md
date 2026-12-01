@@ -64,3 +64,15 @@ Employees can share their location **only while on shift** (checked in, not yet 
 python3 -m http.server 8000
 # open http://localhost:8000
 ```
+
+## iPhone app (`ios/`)
+
+The iOS twin of the Android app: the same site in a `WKWebView`, the same `window.AlfikrNative` bridge (injected before the page scripts run), and `ShiftLocationTracker` (CoreLocation) that shares location **only between check-in and check-out**, after a first-run consent screen, with iOS's blue location indicator always shown. The project is described in `ios/project.yml` (XcodeGen), so there is no hand-edited `.pbxproj`.
+
+`.github/workflows/ios.yml` runs on a GitHub macOS runner:
+
+1. Always: generates the project and compiles it (no signing needed) — proves the app builds.
+2. When the App Store Connect secrets are set: registers the bundle ID `art.alfikr.attendance`, archives, signs (Xcode cloud-managed signing via the API key), uploads to App Store Connect, then `.github/scripts/asc.py` publishes the build on **TestFlight**: test info, review contact + demo login, an "Employees" group with a **public link**, and Beta App Review submission. The link is printed in the run summary.
+3. Monthly: rebuilds so employees always have a non-expired TestFlight build (they expire after 90 days).
+
+Repository secrets used: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (App Store Connect API key, Admin role), `APPLE_TEAM_ID`, and `REVIEW_DEMO_ID` / `REVIEW_DEMO_PIN` (the "Apple Review" demo employee used by Apple's reviewers). The privacy policy Apple asks for is `privacy.html`.

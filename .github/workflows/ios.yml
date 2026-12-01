@@ -1,0 +1,97 @@
+name: iOS app
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+      - '.github/scripts/asc.py'
+  schedule:
+    - cron: '17 3 1 * *'   # monthly fresh build — TestFlight builds expire after 90 days
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-app
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      REVIEW_DEMO_ID: ${{ secrets.REVIEW_DEMO_ID }}
+      REVIEW_DEMO_PIN: ${{ secrets.REVIEW_DEMO_PIN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Compile check (no signing needed)
+        run: |
+          set -o pipefail
+          cd ios
+          xcodebuild -project Alfikr.xcodeproj -scheme Alfikr -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -n 40
+
+      - name: Are the Apple secrets set?
+        id: apple
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "### iPhone app compiled ✓" >> "$GITHUB_STEP_SUMMARY"
+            echo "Add the App Store Connect secrets (see README → iPhone app) to sign, upload and publish on TestFlight." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Prepare App Store Connect (bundle ID, app record)
+        if: steps.apple.outputs.ready == 'true'
+        run: |
+          python3 -m pip install --quiet 'pyjwt[crypto]' requests
+          python3 .github/scripts/asc.py prepare
+
+      - name: Archive, sign and upload to App Store Connect
+        if: steps.apple.outputs.ready == 'true'
+        run: |
+          set -o pipefail
+          BUILD=$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
+          KEY="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          xcodebuild -project ios/Alfikr.xcodeproj -scheme Alfikr -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Alfikr.xcarchive" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic CURRENT_PROJECT_VERSION="$BUILD" \
+            "${AUTH[@]}" archive | tail -n 40
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Alfikr.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
+            "${AUTH[@]}" | tail -n 40
+          rm -f "$KEY"
+
+      - name: Publish on TestFlight (public link + beta review)
+        if: steps.apple.outputs.ready == 'true'
+        run: python3 .github/scripts/asc.py distribute "$BUILD"

@@ -5,3 +5,6 @@ android/app/build/
 android/local.properties
 *.keystore
 *.jks
+__pycache__/
+ios/Alfikr.xcodeproj/
+ios/Alfikr/Info.plist
