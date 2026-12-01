@@ -12,6 +12,8 @@
 const PBKDF2_ITER = 120000;
 const MAX_PHOTO_BYTES = 600 * 1024;
 const MAX_PDF_BYTES = 12 * 1024 * 1024;
+const LOCATION_INTERVAL_S = 90;        // how often the phone shares its location during a shift
+const LOCATION_RETENTION_DAYS = 45;    // location points older than this are deleted
 const enc = new TextEncoder();
 
 class Fail extends Error {
@@ -563,6 +565,72 @@ const actions = {
       throw err;
     }
     return { ok: true, type, at, status: row.status, check_in: row.check_in, check_out: row.check_out, worked_minutes: Number(row.worked_minutes || 0) };
+  },
+
+  // Live location during a shift (the Android app's foreground service calls this while the
+  // employee is checked in, with their consent). A point is stored ONLY while a shift is open
+  // (attendance.last_in is set); once the employee checks out the server replies shift:false and
+  // the app stops sharing. The server also decides the cadence (interval_s) so the phone saves battery.
+  async emp_location_ping(db, a) {
+    const [e, s] = await Promise.all([requireEmployee(db, a.p_token), settings(db)]);
+    const local = localParts(s.timezone);
+    const rec = await db.one('attendance', `employee_id=eq.${q(e.id)}&work_date=eq.${local.date}&select=last_in`);
+    const open = !!(rec && rec.last_in);
+    if (!open) return { ok: true, shift: false }; // off-shift → app stops sharing, nothing stored
+    const lat = num(a.p_lat), lng = num(a.p_lng);
+    if (lat === null || lng === null || !isFinite(lat) || !isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+      return { ok: true, shift: true, interval_s: LOCATION_INTERVAL_S }; // keep going, skip a bad fix
+    }
+    const acc = num(a.p_accuracy), spd = num(a.p_speed), bat = num(a.p_battery);
+    await db.insert('locations', {
+      id: uuid(), employee_id: e.id, work_date: local.date, at: nowIso(),
+      lat, lng,
+      accuracy: acc !== null && isFinite(acc) ? Math.round(acc) : null,
+      speed: spd !== null && isFinite(spd) && spd >= 0 ? Math.round(spd * 10) / 10 : null,
+      battery: bat !== null && isFinite(bat) ? Math.max(0, Math.min(100, Math.round(bat))) : null,
+    });
+    // Housekeeping: drop points older than the retention window, rarely (so it isn't run every ping).
+    if (crypto.getRandomValues(new Uint32Array(1))[0] % 50 === 0) {
+      db.remove('locations', `work_date=lt.${q(addDays(local.date, -LOCATION_RETENTION_DAYS))}`).catch(() => {});
+    }
+    return { ok: true, shift: true, interval_s: LOCATION_INTERVAL_S };
+  },
+
+  // Dashboard: everyone currently on shift (checked in, not out) with their most recent point.
+  async admin_live(db, a) {
+    const [, s] = await Promise.all([requireAdmin(db, a.p_token), settings(db)]);
+    const today = localParts(s.timezone).date;
+    const [onShift, emps, pts] = await Promise.all([
+      db.select('attendance', `work_date=eq.${today}&last_in=not.is.null&select=employee_id,last_in,in_site`),
+      db.select('employees', 'select=id,name,phone,job_title,department'),
+      db.select('locations', `work_date=eq.${today}&select=employee_id,at,lat,lng,accuracy,speed,battery&order=at.desc`),
+    ]);
+    const empById = {}; emps.forEach((x) => { empById[x.id] = x; });
+    const last = {}; // latest point per employee (pts is newest-first)
+    pts.forEach((p) => { if (!last[p.employee_id]) last[p.employee_id] = p; });
+    const rows = onShift.map((r) => {
+      const e = empById[r.employee_id] || {};
+      const p = last[r.employee_id] || null;
+      return {
+        employee_id: r.employee_id, name: e.name, phone: e.phone, job_title: e.job_title, department: e.department,
+        since: r.last_in, site: r.in_site,
+        point: p ? { at: p.at, lat: p.lat, lng: p.lng, accuracy: p.accuracy, speed: p.speed, battery: p.battery } : null,
+      };
+    });
+    return { server_now: nowIso(), today, timezone: s.timezone, rows };
+  },
+
+  // Dashboard: one employee's path for a day (default today), oldest-first, for drawing a trail.
+  async admin_trail(db, a) {
+    const [, s] = await Promise.all([requireAdmin(db, a.p_token), settings(db)]);
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(String(a.p_date || '')) ? a.p_date : localParts(s.timezone).date;
+    const id = str(a.p_employee_id, 60);
+    if (!id) throw new Fail('missing_fields');
+    const [emp, pts] = await Promise.all([
+      db.one('employees', `id=eq.${q(id)}&select=id,name,phone,job_title,department`),
+      db.select('locations', `employee_id=eq.${q(id)}&work_date=eq.${date}&select=at,lat,lng,accuracy,speed,battery&order=at.asc&limit=2000`),
+    ]);
+    return { date, timezone: s.timezone, employee: emp || null, points: pts || [] };
   },
 
   // Safety papers: the app photographs the pages and builds one PDF on the phone; this stores it.

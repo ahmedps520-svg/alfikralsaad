@@ -49,6 +49,15 @@ The backend is [ForgeBase](https://forgebase.art/docs), project **Alfikr Alsaad*
 
 To change the backend, edit `forgebase/functions/api/index.js` and redeploy it from the ForgeBase dashboard (Edge Functions → api), or ask Claude to do it with the ForgeBase MCP.
 
+## Live location (during a shift, with consent)
+
+Employees can share their location **only while on shift** (checked in, not yet checked out) and only after agreeing on first run. Off-shift nothing is shared.
+
+- The `locations` table stores points; `emp_location_ping` saves one only while `attendance.last_in` is set, and tells the app to stop at checkout. `admin_live` and `admin_trail` feed the dashboard.
+- Dashboard **Map** tab (`assets/admin.js`, Leaflet vendored under `assets/vendor/leaflet/`, OpenStreetMap tiles) shows who is on shift now, their latest point, battery and freshness, and a per-worker path for the day.
+- The **Android app** (`android/`) is a WebView of this site plus a foreground location service (`LocationService`) that pings `emp_location_ping` during a shift. It shows a permanent notification the whole time (Android requirement and by design). The web app drives it through the `window.AlfikrNative` bridge (`assets/core.js`, wired in `assets/app.js`): session token on login, shift open/closed after each punch.
+- The APK is built by GitHub Actions (`.github/workflows/android.yml`) — the runner has the Android SDK. With no signing secret it builds an installable **debug** APK; set repo secrets `ANDROID_KEYSTORE_B64`, `ANDROID_STORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` for a stable **release** signature (so updates install over old versions). The APK is published to the `android-latest` GitHub Release. **Never commit a keystore** — this repo is public.
+
 ## Run locally
 
 ```bash

@@ -1,0 +1,7 @@
+# Android build outputs & local signing material (never commit the keystore to a public repo)
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.keystore
+*.jks

@@ -30,6 +30,12 @@
     const me = await F.rpc('alfikr_emp_me', { p_token: state.token });
     state.me = me;
     state.offset = new Date(me.server_now).getTime() - Date.now();
+    // Tell the Android app (if we are inside it) the session and whether a shift is open, so the
+    // location service runs only while the employee is checked in. No-op in a normal browser.
+    if (F.native.present) {
+      F.native.setToken(state.token);
+      F.native.shiftOpen(!!(me.today && me.today.last_in));
+    }
     return me;
   }
 
@@ -86,6 +92,7 @@
 
   async function logout(silent) {
     if (state.token) F.rpc('alfikr_emp_logout', { p_token: state.token }).catch(() => {});
+    F.native.clearToken(); // stop the Android location service on sign-out
     F.store.del(TOKEN_KEY);
     state.token = null;
     state.me = null;

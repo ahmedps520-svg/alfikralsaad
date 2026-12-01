@@ -19,7 +19,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Mirror main to gh-pages
-        run: git push --force origin HEAD:refs/heads/gh-pages
+      - name: Assemble site (only the web files — not android/ or forgebase/ sources)
+        run: |
+          rm -rf _site && mkdir _site
+          cp index.html admin.html manifest.webmanifest .nojekyll _site/
+          cp -r assets _site/
+      - name: Publish _site to gh-pages
+        run: |
+          cd _site
+          git init -q
+          git checkout -q -b gh-pages
+          git config user.email "actions@github.com"
+          git config user.name "GitHub Actions"
+          git add -A
+          git commit -qm "Publish site ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

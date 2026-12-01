@@ -69,6 +69,20 @@ CREATE INDEX IF NOT EXISTS punches_emp_idx ON punches (employee_id, at);
 CREATE INDEX IF NOT EXISTS punches_at_idx ON punches (at);
 CREATE INDEX IF NOT EXISTS attendance_date_idx ON attendance (work_date);
 
+-- Live location points shared by the Android app's foreground service DURING a shift only
+-- (with the employee's consent). emp_location_ping stores a row only while attendance.last_in
+-- is set; off-shift nothing is written. Points older than 45 days are deleted automatically.
+CREATE TABLE IF NOT EXISTS locations (
+  id TEXT PRIMARY KEY,
+  employee_id TEXT NOT NULL,
+  work_date TEXT NOT NULL,
+  at TEXT NOT NULL,
+  lat REAL NOT NULL, lng REAL NOT NULL,
+  accuracy REAL, speed REAL, battery INTEGER
+);
+CREATE INDEX IF NOT EXISTS locations_emp_at_idx ON locations (employee_id, at);
+CREATE INDEX IF NOT EXISTS locations_date_idx ON locations (work_date);
+
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('admin','employee')),

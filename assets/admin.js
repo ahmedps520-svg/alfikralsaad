@@ -13,6 +13,7 @@
     list: null, prints: null, recFrom: null, recTo: null, recEmp: '', recAudit: 'all', recQ: '',
     empQ: '', empDept: '', empStatus: 'all', bulk: false, selected: new Set(), showPins: false, shownPin: null,
     docs: null, docEmp: '', timer: null,
+    live: null, map: null, mapLive: null, mapTrail: null,
   };
 
   document.querySelectorAll('[data-icon]').forEach((el) => { el.outerHTML = F.ICONS[el.dataset.icon]; });
@@ -220,7 +221,7 @@
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === tab));
     document.querySelectorAll('.fab, .bulk-bar').forEach((f) => f.remove());
     window.scrollTo({ top: 0 });
-    ({ today: loadToday, employees: loadEmployees, records: loadRecords, docs: loadDocs, settings: loadSettings })[tab]();
+    ({ today: loadToday, map: loadMap, employees: loadEmployees, records: loadRecords, docs: loadDocs, settings: loadSettings })[tab]();
   }
   const view = (html) => { $('#view').innerHTML = html; };
   const hero = (title, sub, extra) => `
@@ -996,6 +997,142 @@
         try { await call('alfikr_admin_delete_doc', { p_id: d.id }); F.toast('تم حذف الملف', 'ok'); loadDocs(true); } catch (e) { fail(e); }
       };
     });
+  }
+
+  /* ───────── LIVE MAP ─────────
+     Shows where employees are RIGHT NOW, but only while they are on shift and only from the
+     Android app, which shares location with the worker's consent. Off-shift there is nothing to show. */
+  let leafletPromise = null;
+  function ensureLeaflet() {
+    if (window.L) return Promise.resolve();
+    if (leafletPromise) return leafletPromise;
+    leafletPromise = new Promise((resolve, reject) => {
+      const css = document.createElement('link');
+      css.rel = 'stylesheet'; css.href = 'assets/vendor/leaflet/leaflet.css';
+      document.head.appendChild(css);
+      const js = document.createElement('script');
+      js.src = 'assets/vendor/leaflet/leaflet.js';
+      js.onload = () => resolve(); js.onerror = () => { leafletPromise = null; reject(new Error('map_load_failed')); };
+      document.head.appendChild(js);
+    });
+    return leafletPromise;
+  }
+  // minutes since a point was recorded (vs the server clock)
+  const ageMin = (at, now) => Math.max(0, Math.round((Date.parse(now) - Date.parse(at)) / 60000));
+  const liveColor = (m) => (m == null ? '#94a3a0' : m <= 4 ? '#16a34a' : m <= 15 ? '#d97706' : '#dc2626');
+  const initials = (name) => (name || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('');
+  function mapPin(color, label) {
+    return window.L.divIcon({
+      className: 'map-pin', iconSize: [34, 34], iconAnchor: [17, 17],
+      html: `<span style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:${color};box-shadow:0 2px 6px rgba(0,0,0,.35);border:2px solid #fff">
+        <b style="transform:rotate(45deg);color:#fff;font:700 12px/1 system-ui">${F.esc(label)}</b></span>`,
+    });
+  }
+  function ageText(m) {
+    if (m == null) return F.T('بانتظار الموقع');
+    if (m <= 1) return F.T('الآن');
+    if (m < 60) return m + ' ' + F.T('دقيقة');
+    return Math.floor(m / 60) + ' ' + F.T('ساعة');
+  }
+
+  async function loadMap(force) {
+    if (state.tab !== 'map') return;
+    if (!state.live || force !== true) view(hero('الخريطة المباشرة', 'مواقع الموظفين أثناء الدوام') + skeleton());
+    try {
+      await ensureLeaflet();
+    } catch (e) {
+      return view(hero('الخريطة المباشرة', 'مواقع الموظفين أثناء الدوام') +
+        '<div class="page"><div class="card empty"><div class="ico">🗺️</div>' + F.T('تعذّر تحميل الخريطة، تحقق من اتصال الإنترنت') + '</div></div>');
+    }
+    try {
+      const d = await call('alfikr_admin_live');
+      state.live = d; state.tz = d.timezone;
+      if (state.tab !== 'map') return;
+      renderMap(true);
+      clearInterval(state.timer);
+      state.timer = setInterval(async () => {
+        if (state.tab !== 'map' || document.hidden || document.querySelector('.sheet')) return;
+        try { const d2 = await call('alfikr_admin_live'); state.live = d2; if (state.tab === 'map') drawLive(false); } catch (e) {}
+      }, 20000);
+    } catch (e) { fail(e); }
+  }
+
+  function renderMap() {
+    const d = state.live;
+    const withPos = d.rows.filter((r) => r.point).length;
+    view(hero('الخريطة المباشرة', F.esc(state.company || 'الفكر الصاعد')) + `
+      <div class="page">
+        <div class="map-stats">
+          <div class="mstat"><b class="num">${d.rows.length}</b><span>${F.T('على رأس العمل')}</span></div>
+          <div class="mstat"><b class="num">${withPos}</b><span>${F.T('يشارك موقعه')}</span></div>
+        </div>
+        <div class="card lift" style="padding:0;overflow:hidden;margin-top:12px">
+          <div id="map" style="height:60vh;min-height:340px;background:#e8eeed"></div>
+        </div>
+        <div class="map-hint muted tiny">${F.T('تظهر المواقع فقط أثناء الدوام ومن تطبيق أندرويد بعد موافقة الموظف.')}</div>
+        <div class="list" id="liveList" style="margin-top:12px">${d.rows.length ? d.rows.map(liveRow).join('') : `<div class="card empty"><div class="ico">🛰️</div>${F.T('لا يوجد أحد على رأس العمل الآن')}</div>`}</div>
+      </div>`);
+    bindRefresh(() => loadMap(true));
+    if (state.map) { try { state.map.remove(); } catch (e) {} state.map = null; }
+    const L = window.L;
+    state.map = L.map('map', { zoomControl: true, attributionControl: true }).setView([24.0, 45.0], 5);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(state.map);
+    state.mapLive = L.layerGroup().addTo(state.map);
+    state.mapTrail = L.layerGroup().addTo(state.map);
+    drawLive(true);
+    document.querySelectorAll('#liveList [data-live]').forEach((el) => {
+      el.onclick = () => { const r = state.live.rows.find((x) => x.employee_id === el.dataset.live); if (r && r.point) state.map.setView([r.point.lat, r.point.lng], 16); showTrail(el.dataset.live); };
+    });
+  }
+
+  function liveRow(r) {
+    const now = state.live.server_now;
+    const m = r.point ? ageMin(r.point.at, now) : null;
+    const bat = r.point && r.point.battery != null ? `<span class="chip tiny">🔋 <span class="num">${r.point.battery}%</span></span>` : '';
+    return `<div class="item tap" data-live="${r.employee_id}">
+      <div class="avatar" style="background:${liveColor(m)}1f;color:${liveColor(m)}">${F.esc(initials(r.name))}</div>
+      <div class="meta"><div class="t">${F.esc(r.name || '')}</div>
+        <div class="s"><span class="dot-live" style="background:${liveColor(m)}"></span>${ageText(m)} · ${F.T('منذ')} <span class="num">${F.fmtTime(r.since, state.tz)}</span> ${bat}</div></div>
+      ${r.point ? `<span class="icon-btn sm" aria-label="${F.T('المسار')}">${F.ICONS.pin}</span>` : `<span class="chip tiny mute">${F.T('بانتظار الموقع')}</span>`}</div>`;
+  }
+
+  // Draw/refresh the live markers. fit=true zooms to show everyone (first load only).
+  function drawLive(fit) {
+    const L = window.L, d = state.live;
+    if (!state.map || !state.mapLive) return;
+    state.mapLive.clearLayers();
+    const pts = [];
+    d.rows.forEach((r) => {
+      if (!r.point) return;
+      const m = ageMin(r.point.at, d.server_now);
+      const mk = L.marker([r.point.lat, r.point.lng], { icon: mapPin(liveColor(m), initials(r.name)) }).addTo(state.mapLive);
+      mk.bindPopup(`<b>${F.esc(r.name || '')}</b><br>${ageText(m)}${r.point.battery != null ? ' · 🔋 ' + r.point.battery + '%' : ''}${r.point.accuracy != null ? '<br>' + F.T('دقة') + ' ±' + r.point.accuracy + ' ' + F.T('م') : ''}`);
+      pts.push([r.point.lat, r.point.lng]);
+    });
+    // keep the list's "age" text fresh without rebuilding the map
+    const list = document.querySelector('#liveList');
+    if (list && !fit) { const y = window.scrollY; list.innerHTML = d.rows.length ? d.rows.map(liveRow).join('') : list.innerHTML; window.scrollTo({ top: y });
+      document.querySelectorAll('#liveList [data-live]').forEach((el) => { el.onclick = () => { const r = state.live.rows.find((x) => x.employee_id === el.dataset.live); if (r && r.point) state.map.setView([r.point.lat, r.point.lng], 16); showTrail(el.dataset.live); }; }); }
+    if (fit && pts.length) state.map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
+  }
+
+  // Draw one worker's path for today.
+  async function showTrail(empId) {
+    try {
+      const d = await call('alfikr_admin_trail', { p_employee_id: empId });
+      const L = window.L;
+      if (!state.mapTrail) return;
+      state.mapTrail.clearLayers();
+      const line = d.points.map((p) => [p.lat, p.lng]);
+      if (!line.length) { F.toast(F.T('لا يوجد مسار مسجّل اليوم'), 'warn'); return; }
+      L.polyline(line, { color: '#0f766e', weight: 4, opacity: .85 }).addTo(state.mapTrail);
+      d.points.forEach((p, i) => {
+        const first = i === 0, last = i === d.points.length - 1;
+        L.circleMarker([p.lat, p.lng], { radius: first || last ? 7 : 3.5, color: '#fff', weight: first || last ? 2 : 1, fillColor: last ? '#dc2626' : first ? '#16a34a' : '#0f766e', fillOpacity: 1 })
+          .addTo(state.mapTrail).bindPopup(`${F.fmtTime(p.at, d.timezone)}${p.accuracy != null ? ' · ±' + p.accuracy + ' ' + F.T('م') : ''}`);
+      });
+      state.map.fitBounds(line, { padding: [50, 50], maxZoom: 17 });
+    } catch (e) { fail(e); }
   }
 
   /* ───────── SETTINGS ───────── */

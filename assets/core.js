@@ -245,9 +245,19 @@
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
   };
 
+  // Bridge to the Android app (window.AlfikrNative). In a normal browser these are safe no-ops.
+  // The app uses the token + shift state to share location ONLY while the employee is on shift.
+  const N = window.AlfikrNative;
+  const native = {
+    present: !!N,
+    setToken(t) { try { if (N && N.setToken) N.setToken(String(t || '')); } catch (e) {} },
+    clearToken() { try { if (N && N.clearToken) N.clearToken(); } catch (e) {} },
+    shiftOpen(b) { try { if (N && N.shiftOpen) N.shiftOpen(!!b); } catch (e) {} },
+  };
+
   window.Fikr = {
     get LOCALE() { return L(); }, get lang() { return I.lang; }, T: I.T, langSwitch: (x) => (I.switchHtml ? I.switchHtml(x) : ''),
     CONFIG, rpc, errorText, store, fmtTime, fmtDate, fmtHijri, fmtDuration, fmtClock, todayISO, addDays,
-    initials, esc, statusPill, STATUS, toast, sheet, confirmSheet, busy, countUp, vibrate, distanceM, ICONS,
+    initials, esc, statusPill, STATUS, toast, sheet, confirmSheet, busy, countUp, vibrate, distanceM, ICONS, native,
   };
 })();

@@ -1,0 +1,81 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Build APK
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ALFIKR_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ALFIKR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ALFIKR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          mkdir -p out
+          if [ -n "$ANDROID_KEYSTORE_B64" ]; then
+            echo "Signing with the release keystore from secrets."
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$PWD/android/app/alfikr.keystore"
+            export ALFIKR_KEYSTORE="$PWD/android/app/alfikr.keystore"
+            ( cd android && gradle assembleRelease --no-daemon --stacktrace )
+            cp android/app/build/outputs/apk/release/app-release.apk out/alfikr-attendance.apk
+          else
+            echo "No keystore secret set — building an installable debug APK."
+            ( cd android && gradle assembleDebug --no-daemon --stacktrace )
+            cp android/app/build/outputs/apk/debug/app-debug.apk out/alfikr-attendance.apk
+          fi
+          rm -f "$PWD/android/app/alfikr.keystore"
+          ls -la out
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alfikr-attendance-apk
+          path: out/alfikr-attendance.apk
+
+      - name: Publish to Release (stable download link)
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: Alfikr Attendance (Android)
+          body: |
+            تطبيق أندرويد للموظفين — الفكر الصاعد.
+            حمّل ملف alfikr-attendance.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة).
+            يشارك الموقع فقط أثناء الدوام وبعد موافقة الموظف.
+          files: out/alfikr-attendance.apk
+          fail_on_unmatched_files: true

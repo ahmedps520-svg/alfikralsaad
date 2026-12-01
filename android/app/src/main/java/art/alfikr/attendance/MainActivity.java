@@ -1,0 +1,241 @@
+package art.alfikr.attendance;
+
+import android.Manifest;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.webkit.GeolocationPermissions;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.webkit.JavascriptInterface;
+import android.app.Activity;
+
+/**
+ * The whole employee experience is the existing web app, shown in a WebView. The only native
+ * additions are: a first-run consent screen for location sharing, the runtime permissions it needs,
+ * and a bridge (window.AlfikrNative) the web app uses to tell the location service when a shift
+ * starts and stops.
+ */
+public class MainActivity extends Activity {
+
+    private static final int REQ_INIT = 101;
+    private static final int REQ_BG = 102;
+    private static final int REQ_FILE = 103;
+
+    private WebView web;
+    private SharedPreferences prefs;
+    private ValueCallback<Uri[]> fileCallback;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = getSharedPreferences(Config.PREFS, MODE_PRIVATE);
+
+        web = new WebView(this);
+        setContentView(web);
+
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setDatabaseEnabled(true);
+        s.setGeolocationEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        s.setAllowFileAccess(true);
+        s.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        web.addJavascriptInterface(new Bridge(), "AlfikrNative");
+        web.setWebViewClient(new Client());
+        web.setWebChromeClient(new Chrome());
+
+        if (savedInstanceState != null) web.restoreState(savedInstanceState);
+        else web.loadUrl(Config.SITE_URL);
+
+        if (!prefs.getBoolean("consent_asked", false)) {
+            web.postDelayed(this::showConsent, 900);
+        }
+    }
+
+    /* ---------- First-run consent ---------- */
+    private void showConsent() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.consent_title)
+                .setMessage(R.string.consent_body)
+                .setCancelable(false)
+                .setPositiveButton(R.string.consent_agree, (d, w) -> {
+                    prefs.edit().putBoolean(Config.KEY_CONSENT, true).putBoolean("consent_asked", true).apply();
+                    requestInitialPermissions();
+                })
+                .setNegativeButton(R.string.consent_decline, (d, w) -> {
+                    prefs.edit().putBoolean(Config.KEY_CONSENT, false).putBoolean("consent_asked", true).apply();
+                    LocationService.stop(this);
+                })
+                .show();
+    }
+
+    private void requestInitialPermissions() {
+        if (Build.VERSION.SDK_INT >= 23) {
+            java.util.ArrayList<String> req = new java.util.ArrayList<>();
+            if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) req.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            if (!granted(Manifest.permission.CAMERA)) req.add(Manifest.permission.CAMERA);
+            if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
+                req.add(Manifest.permission.POST_NOTIFICATIONS);
+            if (!req.isEmpty()) { requestPermissions(req.toArray(new String[0]), REQ_INIT); return; }
+        }
+        requestBackgroundIfNeeded();
+    }
+
+    private void requestBackgroundIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 29 && granted(Manifest.permission.ACCESS_FINE_LOCATION)
+                && !granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+            new AlertDialog.Builder(this)
+                    .setTitle(R.string.bg_title)
+                    .setMessage(R.string.bg_body)
+                    .setPositiveButton(R.string.consent_agree, (d, w) ->
+                            requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BG))
+                    .setNegativeButton(R.string.later, null)
+                    .show();
+        }
+    }
+
+    private boolean granted(String p) {
+        return Build.VERSION.SDK_INT < 23 || checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        if (code == REQ_INIT) {
+            requestBackgroundIfNeeded();
+            maybeStartService();
+        } else if (code == REQ_BG) {
+            maybeStartService();
+        }
+    }
+
+    /* ---------- Bridge used by the web app ---------- */
+    private void maybeStartService() {
+        boolean consent = prefs.getBoolean(Config.KEY_CONSENT, false);
+        boolean shift = prefs.getBoolean("shift_open", false);
+        String token = prefs.getString(Config.KEY_TOKEN, null);
+        if (consent && shift && token != null && !token.isEmpty() && granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
+            LocationService.start(this);
+        }
+    }
+
+    class Bridge {
+        @JavascriptInterface
+        public void setToken(String token) {
+            prefs.edit().putString(Config.KEY_TOKEN, token == null ? "" : token).apply();
+            runOnUiThread(MainActivity.this::maybeStartService);
+        }
+
+        @JavascriptInterface
+        public void clearToken() {
+            prefs.edit().remove(Config.KEY_TOKEN).putBoolean("shift_open", false).apply();
+            runOnUiThread(() -> LocationService.stop(MainActivity.this));
+        }
+
+        @JavascriptInterface
+        public void shiftOpen(boolean open) {
+            prefs.edit().putBoolean("shift_open", open).apply();
+            runOnUiThread(() -> {
+                if (open) maybeStartService();
+                else LocationService.stop(MainActivity.this);
+            });
+        }
+
+        @JavascriptInterface
+        public boolean consented() { return prefs.getBoolean(Config.KEY_CONSENT, false); }
+
+        @JavascriptInterface
+        public void requestConsent() { runOnUiThread(MainActivity.this::showConsent); }
+    }
+
+    /* ---------- WebView plumbing ---------- */
+    private class Client extends WebViewClient {
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+            Uri u = req.getUrl();
+            String host = u.getHost();
+            if (host != null && (host.equals(Config.SITE_HOST) || host.endsWith("forgebase.art"))) return false;
+            // external links (wa.me, tel:, mailto:, maps) open outside the app
+            try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) {}
+            return true;
+        }
+    }
+
+    private class Chrome extends WebChromeClient {
+        @Override
+        public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
+            cb.invoke(origin, true, false);
+        }
+
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            runOnUiThread(() -> {
+                // grant camera/mic to the site so the selfie and document scanner work
+                request.grant(request.getResources());
+            });
+        }
+
+        @Override
+        public boolean onShowFileChooser(WebView webView, ValueCallback<Uri[]> cb, FileChooserParams params) {
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
+            fileCallback = cb;
+            Intent content = new Intent(Intent.ACTION_GET_CONTENT);
+            content.addCategory(Intent.CATEGORY_OPENABLE);
+            content.setType("*/*");
+            String[] accept = params.getAcceptTypes();
+            if (accept != null && accept.length > 0 && accept[0] != null && !accept[0].isEmpty())
+                content.setType(accept[0]);
+            if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE)
+                content.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try {
+                startActivityForResult(Intent.createChooser(content, getString(R.string.pick_file)), REQ_FILE);
+            } catch (Exception e) {
+                fileCallback = null;
+                return false;
+            }
+            return true;
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == REQ_FILE) {
+            Uri[] results = null;
+            if (resultCode == Activity.RESULT_OK) {
+                if (data != null && data.getData() != null) results = new Uri[]{data.getData()};
+                else if (data != null && data.getClipData() != null) {
+                    int n = data.getClipData().getItemCount();
+                    results = new Uri[n];
+                    for (int i = 0; i < n; i++) results[i] = data.getClipData().getItemAt(i).getUri();
+                }
+            }
+            if (fileCallback != null) fileCallback.onReceiveValue(results);
+            fileCallback = null;
+        } else {
+            super.onActivityResult(requestCode, resultCode, data);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (web != null && web.canGoBack()) web.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (web != null) web.saveState(out);
+    }
+}

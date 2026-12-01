@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">الفكر الصاعد</string>
+
+    <string name="consent_title">مشاركة الموقع أثناء الدوام</string>
+    <string name="consent_body">يشارك هذا التطبيق موقعك مع جهة العمل أثناء الدوام فقط — أي بعد تسجيل الحضور وحتى تسجيل الانصراف. خارج أوقات الدوام لا تتم مشاركة أي موقع.\n\nسيظهر إشعار دائم في شريط الإشعارات طوال فترة المشاركة لتعلم أنها مفعّلة. يمكنك إيقافها في أي وقت من إعدادات التطبيق على الهاتف.\n\nبالموافقة أنت تسمح بمشاركة موقعك أثناء الدوام.</string>
+    <string name="consent_agree">أوافق</string>
+    <string name="consent_decline">ليس الآن</string>
+
+    <string name="bg_title">السماح بالموقع «طوال الوقت»</string>
+    <string name="bg_body">لكي تعمل مشاركة الموقع أثناء الدوام حتى والتطبيق مغلق، اختر «السماح طوال الوقت» في شاشة الأذونات التالية. تُستخدم فقط أثناء الدوام.</string>
+    <string name="later">لاحقاً</string>
+
+    <string name="pick_file">اختيار ملف</string>
+
+    <string name="loc_notif_title">مشاركة الموقع مفعّلة أثناء الدوام</string>
+    <string name="loc_notif_text">يتم مشاركة موقعك مع جهة العمل حتى تسجيل الانصراف.</string>
+    <string name="loc_channel">مشاركة الموقع أثناء الدوام</string>
+    <string name="loc_channel_desc">إشعار دائم يظهر أثناء مشاركة الموقع مع جهة العمل.</string>
+</resources>

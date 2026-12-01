@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing is driven by environment variables so the keystore is NEVER committed.
+// In CI they come from GitHub Actions secrets. With no keystore, CI builds a debug APK instead.
+def ksPath = System.getenv('ALFIKR_KEYSTORE')
+def hasKeystore = ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()
+
+android {
+    namespace 'art.alfikr.attendance'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'art.alfikr.attendance'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        release {
+            if (hasKeystore) {
+                storeFile file(ksPath)
+                storePassword System.getenv('ALFIKR_STORE_PASSWORD')
+                keyAlias System.getenv('ALFIKR_KEY_ALIAS')
+                keyPassword System.getenv('ALFIKR_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasKeystore ? signingConfigs.release : null
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

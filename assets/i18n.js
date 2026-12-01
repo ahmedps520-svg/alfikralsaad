@@ -62,6 +62,25 @@
     'تعذّر الاتصال بالخادم، تحقق من الإنترنت': 'Could not reach the server, check your internet',
     'حدث خطأ غير متوقع، حاول مرة أخرى': 'Something went wrong, please try again',
 
+    // live map
+    'الخريطة': 'Map',
+    'الخريطة المباشرة': 'Live map',
+    'مواقع الموظفين أثناء الدوام': 'Staff locations during their shift',
+    'على رأس العمل': 'On shift',
+    'يشارك موقعه': 'Sharing location',
+    'تظهر المواقع فقط أثناء الدوام ومن تطبيق أندرويد بعد موافقة الموظف.': 'Locations appear only during a shift, from the Android app, after the employee agrees.',
+    'لا يوجد أحد على رأس العمل الآن': 'No one is on shift right now',
+    'بانتظار الموقع': 'Waiting for location',
+    'المسار': 'Path',
+    'لا يوجد مسار مسجّل اليوم': 'No path recorded today',
+    'تعذّر تحميل الخريطة، تحقق من اتصال الإنترنت': 'Could not load the map, check your internet',
+    'منذ': 'since',
+    'دقيقة': 'min',
+    'ساعة': 'h',
+    'الآن': 'now',
+    'دقة': 'accuracy',
+    'م': 'm',
+
     // statuses & common
     'في الوقت': 'On time',
     'متأخر': 'Late',
