@@ -473,11 +473,16 @@ def submit(app_id, vid):
     r = raw("POST", "/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
             "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sub["id"]}},
             "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
-    if r.status_code not in (201, 409):
-        log(f"::error::Could not add the version to the submission: {r.status_code}")
-        for e in r.json().get("errors", []):
-            log(f"   - {e.get('title')}: {e.get('detail')}")
-        return False
+    if r.status_code != 201:
+        items = call("GET", f"/reviewSubmissions/{sub['id']}/items?limit=10").get("data", [])
+        if not items:
+            log(f"::error::Apple would not add version 1.0 to the review submission ({r.status_code}). What is missing:")
+            for e in r.json().get("errors", []):
+                log(f"   - {e.get('code')}: {e.get('title')} — {e.get('detail')}")
+                for a in ((e.get("meta") or {}).get("associatedErrors") or {}).values():
+                    for x in a:
+                        log(f"       · {x.get('code')}: {x.get('detail') or x.get('title')}")
+            return False
     r = raw("PATCH", f"/reviewSubmissions/{sub['id']}", {"data": {"type": "reviewSubmissions", "id": sub["id"],
             "attributes": {"submitted": True}}})
     if r.status_code != 200:
