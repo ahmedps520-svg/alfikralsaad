@@ -269,16 +269,20 @@ FREQ_FIELDS = {"alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimul
                "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
                "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic",
                "violenceRealisticProlongedGraphicOrSadistic"}
-AGE_SKIP = {"kidsAgeBand", "ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride", "developerAgeRatingInfoUrl"}
+AGE_SKIP = {"kidsAgeBand", "ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride", "developerAgeRatingInfoUrl",
+            "gracRatingClassificationNumber"}
 
 
 def err_fields(r):
+    """Attribute names Apple complains about: from the error pointer, or quoted in the error text."""
+    import re
     out = []
     try:
         for e in r.json().get("errors", []):
             ptr = (e.get("source") or {}).get("pointer", "")
             if ptr.startswith("/data/attributes/"):
                 out.append(ptr.split("/")[-1])
+            out += re.findall(r"'([A-Za-z]+)'", e.get("detail") or "")
     except Exception:
         pass
     return out
@@ -334,8 +338,12 @@ def set_app_info(app_id):
 
 
 def set_price_and_availability(app_id):
-    if raw("GET", f"/apps/{app_id}/appPriceSchedule").status_code != 200 or \
-       not call("GET", f"/apps/{app_id}/appPriceSchedule/manualPrices?limit=1").get("data"):
+    has_price = False
+    r = raw("GET", f"/apps/{app_id}/appPriceSchedule")
+    if r.status_code == 200 and r.json().get("data"):
+        mp = raw("GET", f"/appPriceSchedules/{r.json()['data']['id']}/manualPrices?limit=1")
+        has_price = mp.status_code == 200 and bool(mp.json().get("data"))
+    if not has_price:
         pts = call("GET", f"/apps/{app_id}/appPricePoints?filter[territory]=SAU&limit=200")["data"]
         free = next((p for p in pts if float(p["attributes"].get("customerPrice") or 1) == 0.0), None)
         if not free:
