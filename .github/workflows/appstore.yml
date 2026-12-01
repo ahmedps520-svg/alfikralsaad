@@ -1,0 +1,39 @@
+name: App Store listing
+
+# Runs only on demand. No Mac needed: it only talks to App Store Connect.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'submit = set up the listing and submit for review · release = release an approved version · status = list builds'
+        type: choice
+        options: [submit, release, status]
+        default: submit
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appstore
+  cancel-in-progress: false
+
+jobs:
+  appstore:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      REVIEW_DEMO_ID: ${{ secrets.REVIEW_DEMO_ID }}
+      REVIEW_DEMO_PIN: ${{ secrets.REVIEW_DEMO_PIN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: App Store Connect
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]' requests
+          case "${{ inputs.action }}" in
+            submit)  "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py appstore ;;
+            release) "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py release ;;
+            *)       "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py status ;;
+          esac

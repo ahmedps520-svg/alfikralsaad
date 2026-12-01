@@ -10,6 +10,7 @@ Credentials come from environment variables (GitHub Actions secrets):
   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8      App Store Connect API key (Admin role)
   REVIEW_DEMO_ID, REVIEW_DEMO_PIN            employee login Apple's reviewers use (optional but recommended)
 """
+import hashlib
 import json
 import os
 import sys
@@ -63,7 +64,8 @@ def token():
     )
 
 
-def call(method, path, body=None, ok=(200, 201, 204), quiet_codes=()):
+def raw(method, path, body=None):
+    """One App Store Connect request with retries; returns the response (never fails on HTTP status)."""
     url = path if path.startswith("http") else API + path
     r = None
     for attempt in range(6):  # network blips (DNS, resets) and Apple 429/5xx are retried with backoff
@@ -78,6 +80,11 @@ def call(method, path, body=None, ok=(200, 201, 204), quiet_codes=()):
         time.sleep(min(60, 5 * 2 ** attempt))
     if r is None:
         fail(f"{method} {path}: no answer from App Store Connect after several tries")
+    return r
+
+
+def call(method, path, body=None, ok=(200, 201, 204), quiet_codes=()):
+    r = raw(method, path, body)
     if r.status_code in quiet_codes:
         return None
     if r.status_code not in ok:
@@ -215,12 +222,310 @@ def distribute(version):
                     "The link starts working once Apple approves the beta review (usually within a day).\n")
 
 
+
+# ───────────────────────── App Store (unlisted) ─────────────────────────
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SHOTS = os.path.join(ROOT, "store", "appstore")
+EDITABLE = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"}
+LISTING = {
+    "ar-SA": {
+        "name": APP_NAME,
+        "subtitle": "بصمة الحضور بالسيلفي والموقع",
+        "keywords": "حضور,انصراف,بصمة,موظفين,دوام,سيلفي,موقع,موارد بشرية,الفكر الصاعد",
+        "promotionalText": "بصمة حضور وانصراف بضغطة واحدة لموظفي شركة الفكر الصاعد للمقاولات.",
+        "description": (
+            "تطبيق الحضور والانصراف الرسمي لموظفي شركة الفكر الصاعد للمقاولات.\n\n"
+            "• بصمة حضور وانصراف بضغطة واحدة: صورة سيلفي مع موقعك الحالي.\n"
+            "• يمكنك تسجيل أكثر من حضور وانصراف في اليوم، والعمل في أي موقع مشروع.\n"
+            "• سجلك كاملاً: أيام الحضور، مرات التأخير، وساعات العمل.\n"
+            "• تصوير أوراق السلامة ورفعها كملف PDF.\n"
+            "• يدعم اللغتين العربية والإنجليزية.\n\n"
+            "مشاركة الموقع أثناء الدوام:\n"
+            "يشارك التطبيق موقعك مع جهة العمل أثناء الدوام فقط — من تسجيل الحضور حتى تسجيل الانصراف — وذلك بعد موافقتك "
+            "في أول تشغيل. يظهر مؤشر الموقع طوال فترة المشاركة، وتتوقف تلقائياً عند الانصراف. لا تتم مشاركة أي موقع خارج الدوام، "
+            "ويمكنك إيقافها من إعدادات الهاتف.\n\n"
+            "التطبيق مخصص لموظفي الشركة، ويتطلب رقم هوية ورمزاً سرياً تصدره الإدارة."),
+    },
+    "en-US": {
+        "name": "Alfikr Alsaad Attendance",
+        "subtitle": "Selfie & location check-in",
+        "keywords": "attendance,check in,check out,employees,shift,selfie,location,HR,timesheet,workforce",
+        "promotionalText": "One-tap check-in and check-out for Alfikr Alsaad Contracting employees.",
+        "description": (
+            "The official attendance app for employees of Alfikr Alsaad Contracting.\n\n"
+            "• Check in and out with one tap: a selfie plus your current location.\n"
+            "• Several check-ins a day, at any project site.\n"
+            "• Your full record: days present, late arrivals and hours worked.\n"
+            "• Photograph safety papers and upload them as a PDF.\n"
+            "• Arabic and English.\n\n"
+            "Location sharing during your shift:\n"
+            "The app shares your location with your employer only during your shift — from check-in to check-out — after you "
+            "agree on first launch. The location indicator is shown the whole time, and sharing stops automatically at check-out. "
+            "Nothing is shared outside your shift, and you can turn it off in your phone's settings.\n\n"
+            "For company employees only; sign-in needs an ID and PIN issued by HR."),
+    },
+}
+FREQ_FIELDS = {"alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated", "gunsOrOtherWeapons",
+               "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
+               "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic",
+               "violenceRealisticProlongedGraphicOrSadistic"}
+AGE_SKIP = {"kidsAgeBand", "ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride", "developerAgeRatingInfoUrl"}
+
+
+def err_fields(r):
+    out = []
+    try:
+        for e in r.json().get("errors", []):
+            ptr = (e.get("source") or {}).get("pointer", "")
+            if ptr.startswith("/data/attributes/"):
+                out.append(ptr.split("/")[-1])
+    except Exception:
+        pass
+    return out
+
+
+def patch_adaptive(path, typ, rid, attrs, label):
+    """PATCH, and if Apple rejects some attributes (unknown/invalid), adjust those and retry."""
+    attrs = dict(attrs)
+    for _ in range(12):
+        r = raw("PATCH", path, {"data": {"type": typ, "id": rid, "attributes": attrs}})
+        if r.status_code in (200, 204):
+            return True
+        bad = [f for f in err_fields(r) if f in attrs]
+        if not bad:
+            log(f"::warning::{label}: {r.status_code} {r.text[:400]}")
+            return False
+        for f in bad:  # False → 'NONE' → drop
+            if attrs[f] is False:
+                attrs[f] = "NONE"
+            else:
+                log(f"  {label}: skipping '{f}' ({r.text[:160]})")
+                attrs.pop(f)
+    return False
+
+
+def set_app_info(app_id):
+    infos = call("GET", f"/apps/{app_id}/appInfos?limit=10")["data"]
+    info = next((i for i in infos if (i["attributes"].get("state") or i["attributes"].get("appStoreState")) not in
+                 ("READY_FOR_DISTRIBUTION", "READY_FOR_SALE")), infos[0])
+    iid = info["id"]
+    call("PATCH", f"/appInfos/{iid}", {"data": {"type": "appInfos", "id": iid, "relationships": {
+        "primaryCategory": {"data": {"type": "appCategories", "id": "BUSINESS"}}}}})
+    have = {x["attributes"]["locale"]: x["id"] for x in call("GET", f"/appInfos/{iid}/appInfoLocalizations?limit=50")["data"]}
+    for loc, t in LISTING.items():
+        attrs = {"subtitle": t["subtitle"], "privacyPolicyUrl": SITE + "privacy.html"}
+        if loc in have:
+            patch_adaptive(f"/appInfoLocalizations/{have[loc]}", "appInfoLocalizations", have[loc], attrs, f"app info {loc}")
+        else:
+            r = raw("POST", "/appInfoLocalizations", {"data": {"type": "appInfoLocalizations",
+                    "attributes": {"locale": loc, "name": t["name"], **attrs},
+                    "relationships": {"appInfo": {"data": {"type": "appInfos", "id": iid}}}}})
+            if r.status_code != 201:
+                log(f"::warning::app info {loc}: {r.status_code} {r.text[:300]}")
+    # age rating: this is a work app with no objectionable content → everything "none"
+    d = call("GET", f"/appInfos/{iid}/ageRatingDeclaration")["data"]
+    attrs = {}
+    for k, v in d["attributes"].items():
+        if k in AGE_SKIP:
+            continue
+        attrs[k] = "NONE" if k in FREQ_FIELDS or isinstance(v, str) else False
+    patch_adaptive(f"/ageRatingDeclarations/{d['id']}", "ageRatingDeclarations", d["id"], attrs, "age rating")
+    log("App info, category (Business) and age rating set")
+
+
+def set_price_and_availability(app_id):
+    if raw("GET", f"/apps/{app_id}/appPriceSchedule").status_code != 200 or \
+       not call("GET", f"/apps/{app_id}/appPriceSchedule/manualPrices?limit=1").get("data"):
+        pts = call("GET", f"/apps/{app_id}/appPricePoints?filter[territory]=SAU&limit=200")["data"]
+        free = next((p for p in pts if float(p["attributes"].get("customerPrice") or 1) == 0.0), None)
+        if not free:
+            fail("Could not find the free price point")
+        r = raw("POST", "/appPriceSchedules", {
+            "data": {"type": "appPriceSchedules", "relationships": {
+                "app": {"data": {"type": "apps", "id": app_id}},
+                "baseTerritory": {"data": {"type": "territories", "id": "SAU"}},
+                "manualPrices": {"data": [{"type": "appPrices", "id": "${free}"}]}}},
+            "included": [{"type": "appPrices", "id": "${free}", "attributes": {"startDate": None},
+                          "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": free["id"]}}}}]})
+        log("Price set to Free" if r.status_code == 201 else f"::warning::price: {r.status_code} {r.text[:300]}")
+    if raw("GET", f"/apps/{app_id}/appAvailabilityV2").status_code != 200:
+        terrs = []
+        url = "/territories?limit=200"
+        while url:
+            d = call("GET", url)
+            terrs += [t["id"] for t in d["data"]]
+            url = (d.get("links") or {}).get("next")
+        inc = [{"type": "territoryAvailabilities", "id": f"${{t{i}}}", "attributes": {"available": True},
+                "relationships": {"territory": {"data": {"type": "territories", "id": t}}}} for i, t in enumerate(terrs)]
+        r = raw("POST", "https://api.appstoreconnect.apple.com/v2/appAvailabilities", {
+            "data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True}, "relationships": {
+                "app": {"data": {"type": "apps", "id": app_id}},
+                "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": x["id"]} for x in inc]}}},
+            "included": inc})
+        # all countries: employees' Apple IDs may be registered outside Saudi Arabia
+        log(f"Available in {len(terrs)} countries" if r.status_code == 201 else f"::warning::availability: {r.status_code} {r.text[:300]}")
+
+
+def find_version(app_id):
+    vs = call("GET", f"/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=20")["data"]
+    state = lambda v: v["attributes"].get("appVersionState") or v["attributes"].get("appStoreState")
+    for v in vs:
+        if state(v) in EDITABLE:
+            return v["id"], state(v)
+    if vs:
+        return None, state(vs[0])
+    r = call("POST", "/appStoreVersions", {"data": {"type": "appStoreVersions", "attributes": {
+        "platform": "IOS", "versionString": "1.0"}, "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}, ok=(201,))
+    return r["data"]["id"], "PREPARE_FOR_SUBMISSION"
+
+
+def upload_screenshot(set_id, path):
+    data = open(path, "rb").read()
+    r = call("POST", "/appScreenshots", {"data": {"type": "appScreenshots",
+             "attributes": {"fileName": os.path.basename(path), "fileSize": len(data)},
+             "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": set_id}}}}}, ok=(201,))
+    sid = r["data"]["id"]
+    for op in r["data"]["attributes"]["uploadOperations"]:
+        chunk = data[op["offset"]:op["offset"] + op["length"]]
+        hdr = {h["name"]: h["value"] for h in op.get("requestHeaders", [])}
+        requests.request(op["method"], op["url"], headers=hdr, data=chunk, timeout=180).raise_for_status()
+    call("PATCH", f"/appScreenshots/{sid}", {"data": {"type": "appScreenshots", "id": sid,
+         "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()}}})
+
+
+def set_screenshots(loc_id, lang):
+    files = [os.path.join(SHOTS, f"screenshot-{lang}-{i}.png") for i in range(1, 5)]
+    sets = call("GET", f"/appStoreVersionLocalizations/{loc_id}/appScreenshotSets?limit=50")["data"]
+    st = next((x for x in sets if x["attributes"]["screenshotDisplayType"] == "APP_IPHONE_67"), None)
+    if not st:
+        st = call("POST", "/appScreenshotSets", {"data": {"type": "appScreenshotSets",
+                  "attributes": {"screenshotDisplayType": "APP_IPHONE_67"},
+                  "relationships": {"appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": loc_id}}}}},
+                  ok=(201,))["data"]
+    existing = call("GET", f"/appScreenshotSets/{st['id']}/appScreenshots?limit=20")["data"]
+    ok_now = [x for x in existing if ((x["attributes"].get("assetDeliveryState") or {}).get("state") in ("COMPLETE", "UPLOAD_COMPLETE"))]
+    if len(ok_now) == len(files) == len(existing):
+        log(f"  screenshots {lang}: already uploaded")
+        return
+    for x in existing:
+        call("DELETE", f"/appScreenshots/{x['id']}", ok=(204,))
+    for f in files:
+        upload_screenshot(st["id"], f)
+    log(f"  screenshots {lang}: uploaded {len(files)}")
+
+
+def set_version(app_id, vid):
+    patch_adaptive(f"/appStoreVersions/{vid}", "appStoreVersions", vid,
+                   {"copyright": "2026 Alfikr Alsaad Contracting", "releaseType": "MANUAL"}, "version")
+    have = {x["attributes"]["locale"]: x["id"] for x in
+            call("GET", f"/appStoreVersions/{vid}/appStoreVersionLocalizations?limit=50")["data"]}
+    for loc, t in LISTING.items():
+        attrs = {"description": t["description"], "keywords": t["keywords"], "promotionalText": t["promotionalText"],
+                 "supportUrl": SITE + "support.html", "marketingUrl": SITE}
+        if loc in have:
+            lid = have[loc]
+            patch_adaptive(f"/appStoreVersionLocalizations/{lid}", "appStoreVersionLocalizations", lid, attrs, f"listing {loc}")
+        else:
+            lid = call("POST", "/appStoreVersionLocalizations", {"data": {"type": "appStoreVersionLocalizations",
+                       "attributes": {"locale": loc, **attrs},
+                       "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}}, ok=(201,))["data"]["id"]
+        set_screenshots(lid, "ar" if loc.startswith("ar") else "en")
+    log("Listing texts and screenshots set (Arabic + English)")
+    builds = [b for b in list_builds(app_id, 20) if b["processingState"] == "VALID" and not b.get("expired")]
+    if not builds:
+        fail("No valid build to attach — run the iOS app workflow first.")
+    call("PATCH", f"/appStoreVersions/{vid}/relationships/build", {"data": {"type": "builds", "id": builds[0]["id"]}})
+    log(f"Build {builds[0]['version']} attached")
+    demo_id, demo_pin = os.environ.get("REVIEW_DEMO_ID", "").strip(), os.environ.get("REVIEW_DEMO_PIN", "").strip()
+    attrs = dict(CONTACT, notes=REVIEW_NOTES + "\nDISTRIBUTION: we will request Unlisted App Distribution — this app is only "
+                 "for the company's own employees.", demoAccountRequired=bool(demo_id and demo_pin))
+    if demo_id and demo_pin:
+        attrs.update(demoAccountName=demo_id, demoAccountPassword=demo_pin)
+    r = raw("GET", f"/appStoreVersions/{vid}/appStoreReviewDetail")
+    if r.status_code == 200 and r.json().get("data"):
+        rid = r.json()["data"]["id"]
+        patch_adaptive(f"/appStoreReviewDetails/{rid}", "appStoreReviewDetails", rid, attrs, "review details")
+    else:
+        call("POST", "/appStoreReviewDetails", {"data": {"type": "appStoreReviewDetails", "attributes": attrs,
+             "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}}, ok=(201,))
+    log("Review contact, notes and demo login set")
+
+
+def submit(app_id, vid):
+    subs = call("GET", f"/reviewSubmissions?filter[app]={app_id}&filter[platform]=IOS&limit=20")["data"]
+    for sb in subs:
+        st = sb["attributes"].get("state")
+        if st in ("WAITING_FOR_REVIEW", "IN_REVIEW"):
+            log(f"Already submitted — Apple status: {st}")
+            return True
+    sub = next((sb for sb in subs if sb["attributes"].get("state") == "READY_FOR_REVIEW"), None)
+    if not sub:
+        sub = call("POST", "/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
+                   "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}, ok=(201,))["data"]
+    r = raw("POST", "/reviewSubmissionItems", {"data": {"type": "reviewSubmissionItems", "relationships": {
+            "reviewSubmission": {"data": {"type": "reviewSubmissions", "id": sub["id"]}},
+            "appStoreVersion": {"data": {"type": "appStoreVersions", "id": vid}}}}})
+    if r.status_code not in (201, 409):
+        log(f"::error::Could not add the version to the submission: {r.status_code}")
+        for e in r.json().get("errors", []):
+            log(f"   - {e.get('title')}: {e.get('detail')}")
+        return False
+    r = raw("PATCH", f"/reviewSubmissions/{sub['id']}", {"data": {"type": "reviewSubmissions", "id": sub["id"],
+            "attributes": {"submitted": True}}})
+    if r.status_code != 200:
+        log(f"::error::Apple did not accept the submission yet: {r.status_code}")
+        for e in r.json().get("errors", []):
+            log(f"   - {e.get('title')}: {e.get('detail')}")
+        log("If it mentions App Privacy / data usage: fill in App Store Connect → App Privacy, then run this workflow again.")
+        return False
+    log("SUBMITTED for App Store review (release is manual, so it waits for the unlisted request).")
+    return True
+
+
+def appstore():
+    app_id = find_app() or fail("App record not found.")
+    raw("PATCH", f"/apps/{app_id}", {"data": {"type": "apps", "id": app_id,
+        "attributes": {"contentRightsDeclaration": "DOES_NOT_USE_THIRD_PARTY_CONTENT"}}})
+    set_app_info(app_id)
+    set_price_and_availability(app_id)
+    vid, state = find_version(app_id)
+    if not vid:
+        log(f"Version 1.0 is not editable now (Apple status: {state}). Nothing to change.")
+        return
+    set_version(app_id, vid)
+    ok = submit(app_id, vid)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a") as f:
+            f.write("## App Store\n\n" + ("Submitted for review ✓\n" if ok else "Listing ready; submission needs the App Privacy answers first (see log).\n")
+                    + f"\nApp Store link (works once released): https://apps.apple.com/app/id{app_id}\n")
+    if not ok:
+        sys.exit(1)
+
+
+def release():
+    app_id = find_app() or fail("App record not found.")
+    vs = call("GET", f"/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=5")["data"]
+    v = next((x for x in vs if (x["attributes"].get("appVersionState") or x["attributes"].get("appStoreState"))
+              in ("PENDING_DEVELOPER_RELEASE",)), None)
+    if not v:
+        fail("No approved version waiting for release (states: " + ", ".join(
+            (x["attributes"].get("appVersionState") or x["attributes"].get("appStoreState") or "?") for x in vs) + ")")
+    call("POST", "/appStoreVersionReleaseRequests", {"data": {"type": "appStoreVersionReleaseRequests",
+         "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": v["id"]}}}}}, ok=(201,))
+    log(f"Released. App Store link: https://apps.apple.com/app/id{app_id}")
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("prepare", "distribute", "status"):
-        fail("usage: asc.py prepare | distribute BUILD | status")
+    cmds = ("prepare", "distribute", "status", "appstore", "release")
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        fail("usage: asc.py prepare | distribute BUILD | status | appstore | release")
     if sys.argv[1] == "prepare":
         prepare()
     elif sys.argv[1] == "status":
         status()
+    elif sys.argv[1] == "appstore":
+        appstore()
+    elif sys.argv[1] == "release":
+        release()
     else:
         distribute(sys.argv[2])
