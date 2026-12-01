@@ -2,6 +2,15 @@ name: iOS app
 
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'full = build+upload+TestFlight · distribute = publish an uploaded build · status = list builds on App Store Connect'
+        type: choice
+        options: [full, distribute, status]
+        default: full
+      build:
+        description: 'Build number (for mode=distribute)'
+        required: false
   push:
     branches: [ main ]
     paths:
@@ -29,15 +38,26 @@ jobs:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       REVIEW_DEMO_ID: ${{ secrets.REVIEW_DEMO_ID }}
       REVIEW_DEMO_PIN: ${{ secrets.REVIEW_DEMO_PIN }}
+      MODE: ${{ inputs.mode || 'full' }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: App Store Connect only (status / distribute an uploaded build)
+        if: env.MODE != 'full'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]' requests
+          if [ "$MODE" = status ]; then "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py status
+          else "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py distribute "${{ inputs.build }}"; fi
+
       - name: Generate Xcode project
+        if: env.MODE == 'full'
         run: |
           brew install xcodegen
           cd ios && xcodegen generate
 
       - name: Compile check (no signing needed)
+        if: env.MODE == 'full'
         run: |
           set -o pipefail
           cd ios
@@ -47,6 +67,7 @@ jobs:
 
       - name: Are the Apple secrets set?
         id: apple
+        if: env.MODE == 'full'
         run: |
           if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] && [ -n "$APPLE_TEAM_ID" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"

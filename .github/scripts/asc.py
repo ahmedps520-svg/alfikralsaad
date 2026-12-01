@@ -65,8 +65,19 @@ def token():
 
 def call(method, path, body=None, ok=(200, 201, 204), quiet_codes=()):
     url = path if path.startswith("http") else API + path
-    r = requests.request(method, url, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"},
-                         data=json.dumps(body) if body is not None else None, timeout=60)
+    r = None
+    for attempt in range(6):  # network blips (DNS, resets) and Apple 429/5xx are retried with backoff
+        try:
+            r = requests.request(method, url, headers={"Authorization": f"Bearer {token()}", "Content-Type": "application/json"},
+                                 data=json.dumps(body) if body is not None else None, timeout=60)
+            if r.status_code not in (429, 500, 502, 503, 504):
+                break
+            log(f"  Apple answered {r.status_code}, retrying…")
+        except requests.RequestException as e:
+            log(f"  network error ({type(e).__name__}), retrying…")
+        time.sleep(min(60, 5 * 2 ** attempt))
+    if r is None:
+        fail(f"{method} {path}: no answer from App Store Connect after several tries")
     if r.status_code in quiet_codes:
         return None
     if r.status_code not in ok:
@@ -95,11 +106,32 @@ def prepare():
     log("App record found")
 
 
+def list_builds(app_id, limit=10):
+    d = call("GET", f"/builds?filter[app]={app_id}&sort=-uploadedDate&limit={limit}&fields[builds]=version,processingState,uploadedDate,expired")
+    return [b["attributes"] | {"id": b["id"]} for b in d.get("data", [])]
+
+
+def status():
+    app_id = find_app() or fail("App record not found.")
+    builds = list_builds(app_id, 20)
+    log(f"App {app_id}: {len(builds)} build(s) on App Store Connect")
+    for b in builds:
+        log(f"  build {b['version']}: {b['processingState']}  uploaded {b.get('uploadedDate')}  expired={b.get('expired')}")
+    if not builds:
+        log("No builds listed. If an upload succeeded but nothing is listed, Apple rejected it while processing — "
+            "the reason is in the email Apple sent to the account holder (subject like 'App Store Connect: … has one or more issues').")
+
+
 def wait_for_build(app_id, version):
     log(f"Waiting for build {version} to finish processing on App Store Connect…")
     deadline = time.time() + 60 * 60
+    polls = 0
     while time.time() < deadline:
         d = call("GET", f"/builds?filter[app]={app_id}&filter[version]={version}&limit=1")
+        polls += 1
+        if not d.get("data") and polls % 10 == 1:
+            recent = ", ".join(f"{b['version']}={b['processingState']}" for b in list_builds(app_id, 5)) or "none"
+            log(f"  build {version} not listed yet (recent builds: {recent})")
         if d.get("data"):
             b = d["data"][0]
             state = b["attributes"].get("processingState")
@@ -109,7 +141,9 @@ def wait_for_build(app_id, version):
             if state in ("FAILED", "INVALID"):
                 fail(f"Build {version} processing {state}. Check App Store Connect for the email from Apple.")
         time.sleep(30)
-    fail("Timed out waiting for the build to process (60 min). Re-run the workflow later; it will pick up from here.")
+    fail(f"Build {version} was not processed within 60 min. If it never appeared, Apple rejected it during processing — "
+         "check the account holder's email from App Store Connect. To retry publishing without rebuilding, run this "
+         f"workflow with mode=distribute and build={version}.")
 
 
 def ensure_beta_localizations(app_id):
@@ -182,9 +216,11 @@ def distribute(version):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("prepare", "distribute"):
-        fail("usage: asc.py prepare | distribute BUILD")
+    if len(sys.argv) < 2 or sys.argv[1] not in ("prepare", "distribute", "status"):
+        fail("usage: asc.py prepare | distribute BUILD | status")
     if sys.argv[1] == "prepare":
         prepare()
+    elif sys.argv[1] == "status":
+        status()
     else:
         distribute(sys.argv[2])
