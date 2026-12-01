@@ -59,8 +59,9 @@ jobs:
       - name: Prepare App Store Connect (bundle ID, app record)
         if: steps.apple.outputs.ready == 'true'
         run: |
-          python3 -m pip install --quiet 'pyjwt[crypto]' requests
-          python3 .github/scripts/asc.py prepare
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet 'pyjwt[crypto]' requests
+          "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py prepare
 
       - name: Archive, sign and upload to App Store Connect
         if: steps.apple.outputs.ready == 'true'
@@ -94,4 +95,4 @@ jobs:
 
       - name: Publish on TestFlight (public link + beta review)
         if: steps.apple.outputs.ready == 'true'
-        run: python3 .github/scripts/asc.py distribute "$BUILD"
+        run: '"$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py distribute "$BUILD"'
