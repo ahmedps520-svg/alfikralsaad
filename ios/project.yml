@@ -30,6 +30,7 @@ targets:
       properties:
         CFBundleDisplayName: الفكر الصاعد
         CFBundleName: Alfikr
+        CFBundleIconName: AppIcon
         CFBundleDevelopmentRegion: ar
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)

@@ -50,6 +50,17 @@ jobs:
           if [ "$MODE" = status ]; then "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py status
           else "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py distribute "${{ inputs.build }}"; fi
 
+      - name: Use the newest Xcode (Apple requires the iOS 26 SDK or later)
+        if: env.MODE == 'full'
+        run: |
+          ls -d /Applications/Xcode*.app
+          XC=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          xcodebuild -version
+          SDK=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK: $SDK"
+          if [ "${SDK%%.*}" -lt 26 ]; then echo "::error::This runner's newest Xcode has iOS SDK $SDK; Apple requires 26 or later."; exit 1; fi
+
       - name: Generate Xcode project
         if: env.MODE == 'full'
         run: |
