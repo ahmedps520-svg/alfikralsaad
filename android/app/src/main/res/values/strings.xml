@@ -7,9 +7,6 @@
     <string name="consent_agree">أوافق</string>
     <string name="consent_decline">ليس الآن</string>
 
-    <string name="bg_title">السماح بالموقع «طوال الوقت»</string>
-    <string name="bg_body">لكي تعمل مشاركة الموقع أثناء الدوام حتى والتطبيق مغلق، اختر «السماح طوال الوقت» في شاشة الأذونات التالية. تُستخدم فقط أثناء الدوام.</string>
-    <string name="later">لاحقاً</string>
 
     <string name="pick_file">اختيار ملف</string>
 

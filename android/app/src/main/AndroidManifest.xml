@@ -5,8 +5,6 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Background location: only used WHILE the employee is on shift, with their consent. -->
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -24,6 +22,10 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/AppTheme">
+
+        <!-- Google Play policy: apps that share a user's location with someone else (here, the employer)
+             must declare themselves as a monitoring tool. Sharing is disclosed, consented and shift-only. -->
+        <meta-data android:name="isMonitoringTool" android:value="enterprise_management" />
 
         <activity
             android:name=".MainActivity"

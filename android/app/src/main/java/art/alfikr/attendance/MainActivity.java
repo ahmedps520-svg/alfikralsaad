@@ -28,7 +28,6 @@ import android.app.Activity;
 public class MainActivity extends Activity {
 
     private static final int REQ_INIT = 101;
-    private static final int REQ_BG = 102;
     private static final int REQ_FILE = 103;
 
     private WebView web;
@@ -41,7 +40,7 @@ public class MainActivity extends Activity {
         prefs = getSharedPreferences(Config.PREFS, MODE_PRIVATE);
 
         web = new WebView(this);
-        setContentView(web);
+        setContentView(buildLayout(web));
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -62,6 +61,36 @@ public class MainActivity extends Activity {
         if (!prefs.getBoolean("consent_asked", false)) {
             web.postDelayed(this::showConsent, 900);
         }
+    }
+
+    /**
+     * Android 15+ draws apps edge-to-edge (under the status and navigation bars). Keep the web page inside
+     * the safe area: a brand-coloured strip behind the status bar, a white one behind the navigation bar,
+     * and room for the keyboard.
+     */
+    private android.view.View buildLayout(WebView w) {
+        android.widget.LinearLayout root = new android.widget.LinearLayout(this);
+        root.setOrientation(android.widget.LinearLayout.VERTICAL);
+        final android.view.View top = new android.view.View(this);
+        top.setBackgroundColor(0xFF053B37);
+        final android.view.View bottom = new android.view.View(this);
+        bottom.setBackgroundColor(0xFFFFFFFF);
+        root.addView(top, new android.widget.LinearLayout.LayoutParams(-1, 0));
+        root.addView(w, new android.widget.LinearLayout.LayoutParams(-1, 0, 1f));
+        root.addView(bottom, new android.widget.LinearLayout.LayoutParams(-1, 0));
+        if (Build.VERSION.SDK_INT >= 30) {
+            root.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets bars = insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                        | android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(android.view.WindowInsets.Type.ime());
+                top.getLayoutParams().height = bars.top;
+                bottom.getLayoutParams().height = Math.max(bars.bottom, ime.bottom);
+                v.setPadding(bars.left, 0, bars.right, 0);
+                top.requestLayout(); bottom.requestLayout();
+                return android.view.WindowInsets.CONSUMED;
+            });
+        }
+        return root;
     }
 
     /* ---------- First-run consent ---------- */
@@ -88,21 +117,7 @@ public class MainActivity extends Activity {
             if (!granted(Manifest.permission.CAMERA)) req.add(Manifest.permission.CAMERA);
             if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS))
                 req.add(Manifest.permission.POST_NOTIFICATIONS);
-            if (!req.isEmpty()) { requestPermissions(req.toArray(new String[0]), REQ_INIT); return; }
-        }
-        requestBackgroundIfNeeded();
-    }
-
-    private void requestBackgroundIfNeeded() {
-        if (Build.VERSION.SDK_INT >= 29 && granted(Manifest.permission.ACCESS_FINE_LOCATION)
-                && !granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
-            new AlertDialog.Builder(this)
-                    .setTitle(R.string.bg_title)
-                    .setMessage(R.string.bg_body)
-                    .setPositiveButton(R.string.consent_agree, (d, w) ->
-                            requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BG))
-                    .setNegativeButton(R.string.later, null)
-                    .show();
+            if (!req.isEmpty()) requestPermissions(req.toArray(new String[0]), REQ_INIT);
         }
     }
 
@@ -112,12 +127,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
-        if (code == REQ_INIT) {
-            requestBackgroundIfNeeded();
-            maybeStartService();
-        } else if (code == REQ_BG) {
-            maybeStartService();
-        }
+        if (code == REQ_INIT) maybeStartService();
     }
 
     /* ---------- Bridge used by the web app ---------- */

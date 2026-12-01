@@ -62,7 +62,7 @@ public class LocationService extends Service implements LocationListener {
             requestUpdates();
             handler.post(tick);
         }
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private void startForegroundSafe() {
@@ -80,10 +80,16 @@ public class LocationService extends Service implements LocationListener {
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(Config.NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
-        } else {
-            startForeground(Config.NOTIF_ID, n);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(Config.NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            } else {
+                startForeground(Config.NOTIF_ID, n);
+            }
+        } catch (RuntimeException e) {
+            // Android refuses a location service that wasn't started from the open app — just stop.
+            Log.w(TAG, "startForeground refused: " + e);
+            stopSelf();
         }
     }
 

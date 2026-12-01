@@ -18,6 +18,12 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+      ALFIKR_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+      ALFIKR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ALFIKR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      PLAY_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,42 +41,40 @@ jobs:
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
           SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SM" --licenses >/dev/null 2>&1 || true
-          "$SM" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          "$SM" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '8.13'
 
-      - name: Build APK
-        env:
-          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
-          ALFIKR_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
-          ALFIKR_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ALFIKR_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      - name: Build
         run: |
           mkdir -p out
+          export VERSION_CODE=$(( GITHUB_RUN_NUMBER * 10 + GITHUB_RUN_ATTEMPT ))
+          echo "versionCode $VERSION_CODE"
           if [ -n "$ANDROID_KEYSTORE_B64" ]; then
-            echo "Signing with the release keystore from secrets."
-            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$PWD/android/app/alfikr.keystore"
-            export ALFIKR_KEYSTORE="$PWD/android/app/alfikr.keystore"
-            ( cd android && gradle assembleRelease --no-daemon --stacktrace )
+            echo "Signing with the upload key from secrets → Play bundle (.aab) + installable APK."
+            echo "$ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/upload.keystore"
+            export ALFIKR_KEYSTORE="$RUNNER_TEMP/upload.keystore"
+            ( cd android && gradle bundleRelease assembleRelease --no-daemon --stacktrace )
             cp android/app/build/outputs/apk/release/app-release.apk out/alfikr-attendance.apk
+            cp android/app/build/outputs/bundle/release/app-release.aab out/alfikr-attendance.aab
+            rm -f "$RUNNER_TEMP/upload.keystore"
           else
-            echo "No keystore secret set — building an installable debug APK."
+            echo "No signing key secret yet — building an installable debug APK only."
             ( cd android && gradle assembleDebug --no-daemon --stacktrace )
             cp android/app/build/outputs/apk/debug/app-debug.apk out/alfikr-attendance.apk
           fi
-          rm -f "$PWD/android/app/alfikr.keystore"
           ls -la out
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: alfikr-attendance-apk
-          path: out/alfikr-attendance.apk
+          name: alfikr-android
+          path: out/
 
-      - name: Publish to Release (stable download link)
+      - name: Publish to GitHub Release (direct download links)
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
@@ -78,7 +82,26 @@ jobs:
           name: Alfikr Attendance (Android)
           body: |
             تطبيق أندرويد للموظفين — الفكر الصاعد.
-            حمّل ملف alfikr-attendance.apk وثبّته على الهاتف (اسمح بالتثبيت من مصادر غير معروفة).
+            alfikr-attendance.apk: للتثبيت المباشر على الهاتف. alfikr-attendance.aab: ملف متجر Google Play.
             يشارك الموقع فقط أثناء الدوام وبعد موافقة الموظف.
-          files: out/alfikr-attendance.apk
+          files: out/*
           fail_on_unmatched_files: true
+
+      - name: Read Play track settings
+        id: play
+        if: env.PLAY_JSON != '' && env.ANDROID_KEYSTORE_B64 != ''
+        run: |
+          echo "track=$(jq -r .track android/play.json)" >> "$GITHUB_OUTPUT"
+          echo "status=$(jq -r .status android/play.json)" >> "$GITHUB_OUTPUT"
+          echo "enabled=$(jq -r .upload android/play.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to Google Play
+        if: steps.play.outputs.enabled == 'true'
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: art.alfikr.attendance
+          releaseFiles: out/alfikr-attendance.aab
+          track: ${{ steps.play.outputs.track }}
+          status: ${{ steps.play.outputs.status }}
+          inAppUpdatePriority: 2

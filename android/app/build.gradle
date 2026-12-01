@@ -9,14 +9,15 @@ def hasKeystore = ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()
 
 android {
     namespace 'art.alfikr.attendance'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId 'art.alfikr.attendance'
         minSdk 24
-        targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        targetSdk 36
+        // CI passes an always-increasing number (Google Play rejects a repeated versionCode)
+        versionCode((System.getenv('VERSION_CODE') ?: '1') as int)
+        versionName '1.1'
     }
 
     signingConfigs {
