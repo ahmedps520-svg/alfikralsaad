@@ -13,7 +13,7 @@
     list: null, prints: null, recFrom: null, recTo: null, recEmp: '', recAudit: 'all', recQ: '',
     empQ: '', empDept: '', empStatus: 'all', bulk: false, selected: new Set(), showPins: false, shownPin: null,
     docs: null, docEmp: '', timer: null,
-    live: null, map: null, mapLive: null, mapTrail: null,
+    trk: null, trkFilter: 'working', trkQ: '', trkDept: '', trkSkew: 0, map: null, mapLive: null,
   };
 
   document.querySelectorAll('[data-icon]').forEach((el) => { el.outerHTML = F.ICONS[el.dataset.icon]; });
@@ -999,9 +999,10 @@
     });
   }
 
-  /* ───────── LIVE MAP ─────────
-     Shows where employees are RIGHT NOW, but only while they are on shift and only from the
-     Android app, which shares location with the worker's consent. Off-shift there is nothing to show. */
+  /* ───────── LIVE TRACKER ─────────
+     Everyone's state today, live worked hours, and — ONLY while they are on shift — where they are.
+     Locations come from the Android/iPhone apps, which share them with the employee's consent and only
+     between check-in and check-out. Off-shift employees never have a location here. */
   let leafletPromise = null;
   function ensureLeaflet() {
     if (window.L) return Promise.resolve();
@@ -1017,122 +1018,262 @@
     });
     return leafletPromise;
   }
-  // minutes since a point was recorded (vs the server clock)
-  const ageMin = (at, now) => Math.max(0, Math.round((Date.parse(now) - Date.parse(at)) / 60000));
-  const liveColor = (m) => (m == null ? '#94a3a0' : m <= 4 ? '#16a34a' : m <= 15 ? '#d97706' : '#dc2626');
-  const initials = (name) => (name || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('');
+  const LOST_MIN = 15; // on shift but no location for longer than this → "signal lost"
+  const serverNow = () => Date.now() + (state.trkSkew || 0);
+  const ageMin = (at) => Math.max(0, Math.round((serverNow() - Date.parse(at)) / 60000));
+  const liveColor = (m) => (m == null ? '#94a3a0' : m <= 4 ? '#16a34a' : m <= LOST_MIN ? '#d97706' : '#dc2626');
+  const initials2 = (name) => (name || '؟').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('');
+  const isLost = (r) => r.state === 'working' && (!r.point || ageMin(r.point.at) > LOST_MIN);
+  const isSharing = (r) => r.state === 'working' && r.point && ageMin(r.point.at) <= LOST_MIN;
+  const isOff = (r) => r.state === 'absent' || r.state === 'not_yet' || r.state === 'weekend';
+  const TRK_FILTERS = [
+    ['working', 'يعمل الآن', (r) => r.state === 'working'],
+    ['sharing', 'يشارك موقعه', isSharing],
+    ['lost', 'لا يصل موقعه', isLost],
+    ['done', 'أنهى الدوام', (r) => r.state === 'done'],
+    ['off', 'لم يحضر', isOff],
+    ['all', 'الكل', () => true],
+  ];
+  function workedMsLive(r) {
+    let ms = (r.worked_minutes || 0) * 60000;
+    if (r.state === 'working' && r.last_in) ms += Math.max(0, serverNow() - Date.parse(r.last_in));
+    return ms;
+  }
+  function agoText(m) {
+    if (m == null) return F.T('لا يوجد موقع');
+    if (m <= 1) return F.T('الآن');
+    if (m < 60) return m + ' ' + F.T('دقيقة');
+    return Math.floor(m / 60) + ' ' + F.T('ساعة') + (m % 60 ? ' ' + (m % 60) + ' ' + F.T('دقيقة') : '');
+  }
   function mapPin(color, label) {
     return window.L.divIcon({
-      className: 'map-pin', iconSize: [34, 34], iconAnchor: [17, 17],
+      className: 'map-pin', iconSize: [34, 34], iconAnchor: [17, 34], popupAnchor: [0, -30],
       html: `<span style="display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:${color};box-shadow:0 2px 6px rgba(0,0,0,.35);border:2px solid #fff">
         <b style="transform:rotate(45deg);color:#fff;font:700 12px/1 system-ui">${F.esc(label)}</b></span>`,
     });
   }
-  function ageText(m) {
-    if (m == null) return F.T('بانتظار الموقع');
-    if (m <= 1) return F.T('الآن');
-    if (m < 60) return m + ' ' + F.T('دقيقة');
-    return Math.floor(m / 60) + ' ' + F.T('ساعة');
+  function trkMatches(r) {
+    const f = TRK_FILTERS.find((x) => x[0] === state.trkFilter) || TRK_FILTERS[0];
+    if (!f[2](r)) return false;
+    if (state.trkDept && !deptMatch(r, state.trkDept)) return false;
+    const q = (state.trkQ || '').trim().toLowerCase();
+    if (!q) return true;
+    const qd = toDigits(q);
+    return [r.name, r.department, r.job_title, r.code].join(' ').toLowerCase().includes(q) ||
+      (qd.length >= 3 && [r.phone, r.national_id].some((x) => toDigits(x).includes(qd)));
   }
+  function stateLine(r, tz) {
+    if (r.state === 'working') return `${F.T('يعمل منذ')} <span class="num">${F.fmtTime(r.last_in, tz)}</span>${r.status === 'late' ? ` · <span class="txt-warn">${F.T('متأخر')}</span>` : ''}`;
+    if (r.state === 'done') return `${F.T('انصرف')} <span class="num">${F.fmtTime(r.check_out, tz)}</span>`;
+    if (r.state === 'not_yet') return `${F.T('يبدأ دوامه')} <span class="num">${F.esc(r.shift_start)}</span>`;
+    if (r.state === 'weekend') return F.T('يوم إجازة');
+    return `${F.T('لم يسجل حضوراً')} · ${F.T('الدوام')} <span class="num">${F.esc(r.shift_start)}</span>`;
+  }
+  const STATE_CLS = { working: 'ok', done: 'info', not_yet: 'mute', weekend: 'mute', absent: 'bad' };
 
   async function loadMap(force) {
     if (state.tab !== 'map') return;
-    if (!state.live || force !== true) view(hero('الخريطة المباشرة', 'مواقع الموظفين أثناء الدوام') + skeleton());
-    try {
-      await ensureLeaflet();
-    } catch (e) {
-      return view(hero('الخريطة المباشرة', 'مواقع الموظفين أثناء الدوام') +
-        '<div class="page"><div class="card empty"><div class="ico">🗺️</div>' + F.T('تعذّر تحميل الخريطة، تحقق من اتصال الإنترنت') + '</div></div>');
+    const first = !state.trk || force !== true;
+    if (first) view(hero('المتابعة المباشرة', F.esc(state.company || 'الفكر الصاعد')) + skeleton());
+    try { await ensureLeaflet(); } catch (e) {
+      return view(hero('المتابعة المباشرة', F.esc(state.company || 'الفكر الصاعد')) +
+        `<div class="page"><div class="card empty"><div class="ico">🗺️</div>${F.T('تعذّر تحميل الخريطة، تحقق من اتصال الإنترنت')}</div></div>`);
     }
     try {
-      const d = await call('alfikr_admin_live');
-      state.live = d; state.tz = d.timezone;
+      const d = await call('alfikr_admin_tracker');
+      state.trk = d; state.tz = d.timezone; state.trkSkew = Date.parse(d.server_now) - Date.now();
       if (state.tab !== 'map') return;
-      renderMap(true);
+      renderTracker();
       clearInterval(state.timer);
+      let tick = 0;
       state.timer = setInterval(async () => {
-        if (state.tab !== 'map' || document.hidden || document.querySelector('.sheet')) return;
-        try { const d2 = await call('alfikr_admin_live'); state.live = d2; if (state.tab === 'map') drawLive(false); } catch (e) {}
-      }, 20000);
+        if (state.tab !== 'map') return;
+        tickTracker();
+        if (++tick % 20 || document.hidden || document.querySelector('.sheet')) return;
+        try {
+          const d2 = await call('alfikr_admin_tracker');
+          state.trk = d2; state.trkSkew = Date.parse(d2.server_now) - Date.now();
+          if (state.tab === 'map') { drawTrkList(); drawTrkMarkers(false); drawTrkChips(); }
+        } catch (e) {}
+      }, 1000);
     } catch (e) { fail(e); }
   }
 
-  function renderMap() {
-    const d = state.live;
-    const withPos = d.rows.filter((r) => r.point).length;
-    view(hero('الخريطة المباشرة', F.esc(state.company || 'الفكر الصاعد')) + `
-      <div class="page">
-        <div class="map-stats">
-          <div class="mstat"><b class="num">${d.rows.length}</b><span>${F.T('على رأس العمل')}</span></div>
-          <div class="mstat"><b class="num">${withPos}</b><span>${F.T('يشارك موقعه')}</span></div>
+  function renderTracker() {
+    const d = state.trk;
+    if (!state.trkFilter) state.trkFilter = 'working';
+    const depts = Array.from(new Set(d.rows.map(deptOf).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
+    view(hero('المتابعة المباشرة', `${F.esc(state.company || 'الفكر الصاعد')} · ${F.fmtDate(d.today, { year: undefined })}`) + `
+      <div class="page trk">
+        <div class="card lift trk-toolcard">
+        <div class="trk-chips" id="trkChips"></div>
+        <div class="trk-tools">
+          <div class="search"><input class="input" id="tq" type="search" placeholder="${F.esc(F.T('ابحث بالاسم أو الجوال أو رقم الهوية'))}" value="${F.esc(state.trkQ || '')}" autocomplete="off">${F.ICONS.search}</div>
+          <select class="input" id="tdept" aria-label="${F.esc(F.T('القسم'))}"><option value="">${F.T('كل الأقسام')}</option>${depts.map((x) => `<option value="${F.esc(x)}" ${state.trkDept === x ? 'selected' : ''}>${F.esc(x)}</option>`).join('')}</select>
         </div>
-        <div class="card lift" style="padding:0;overflow:hidden;margin-top:12px">
-          <div id="map" style="height:60vh;min-height:340px;background:#e8eeed"></div>
         </div>
-        <div class="map-hint muted tiny">${F.T('تظهر المواقع فقط أثناء الدوام ومن تطبيق أندرويد بعد موافقة الموظف.')}</div>
-        <div class="list" id="liveList" style="margin-top:12px">${d.rows.length ? d.rows.map(liveRow).join('') : `<div class="card empty"><div class="ico">🛰️</div>${F.T('لا يوجد أحد على رأس العمل الآن')}</div>`}</div>
+        <div class="trk-grid">
+          <div class="card trk-mapcard">
+            <div id="map"></div>
+            <div class="trk-legend">
+              <span><i style="background:#16a34a"></i>${F.T('مباشر')}</span>
+              <span><i style="background:#d97706"></i>${F.T('منذ دقائق')}</span>
+              <span><i style="background:#dc2626"></i>${F.T('انقطع')}</span>
+            </div>
+            <div class="trk-maphint" id="trkMapHint" hidden></div>
+          </div>
+          <div>
+            <div class="list" id="trkList"></div>
+            <p class="muted tiny" style="margin:10px 4px 0">${F.T('تظهر المواقع فقط أثناء الدوام ومن تطبيق الهاتف بعد موافقة الموظف.')}</p>
+          </div>
+        </div>
       </div>`);
     bindRefresh(() => loadMap(true));
+    const tq = $('#tq');
+    let tqT = null;
+    tq.oninput = () => { clearTimeout(tqT); tqT = setTimeout(() => { state.trkQ = tq.value; drawTrkList(); drawTrkMarkers(true); }, 200); };
+    $('#tdept').onchange = (ev) => { state.trkDept = ev.target.value; drawTrkList(); drawTrkMarkers(true); drawTrkChips(); };
     if (state.map) { try { state.map.remove(); } catch (e) {} state.map = null; }
     const L = window.L;
-    state.map = L.map('map', { zoomControl: true, attributionControl: true }).setView([24.0, 45.0], 5);
+    state.map = L.map('map', { zoomControl: true }).setView([23.9, 45.1], 5);
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(state.map);
     state.mapLive = L.layerGroup().addTo(state.map);
-    state.mapTrail = L.layerGroup().addTo(state.map);
-    drawLive(true);
-    document.querySelectorAll('#liveList [data-live]').forEach((el) => {
-      el.onclick = () => { const r = state.live.rows.find((x) => x.employee_id === el.dataset.live); if (r && r.point) state.map.setView([r.point.lat, r.point.lng], 16); showTrail(el.dataset.live); };
+    drawTrkChips(); drawTrkList(); drawTrkMarkers(true);
+  }
+
+  function drawTrkChips() {
+    const rows = state.trk.rows.filter((r) => !state.trkDept || deptMatch(r, state.trkDept));
+    $('#trkChips').innerHTML = TRK_FILTERS.map(([k, l, fn]) =>
+      `<button class="chip trk-chip ${k} ${state.trkFilter === k ? 'active' : ''}" data-tf="${k}">${F.T(l)}<b class="num">${rows.filter(fn).length}</b></button>`).join('');
+    document.querySelectorAll('[data-tf]').forEach((b) => b.onclick = () => {
+      state.trkFilter = b.dataset.tf; F.vibrate(6); drawTrkChips(); drawTrkList(); drawTrkMarkers(true);
     });
   }
 
-  function liveRow(r) {
-    const now = state.live.server_now;
-    const m = r.point ? ageMin(r.point.at, now) : null;
-    const bat = r.point && r.point.battery != null ? `<span class="chip tiny">🔋 <span class="num">${r.point.battery}%</span></span>` : '';
-    return `<div class="item tap" data-live="${r.employee_id}">
-      <div class="avatar" style="background:${liveColor(m)}1f;color:${liveColor(m)}">${F.esc(initials(r.name))}</div>
+  function trkRow(r) {
+    const tz = state.trk.timezone;
+    let right = '';
+    if (r.state === 'working') {
+      const m = r.point ? ageMin(r.point.at) : null;
+      const c = liveColor(m);
+      const bat = r.point && r.point.battery != null ? ` · 🔋<span class="num">${r.point.battery}%</span>` : '';
+      right = `<div class="trk-right"><b class="num" data-tick="${r.employee_id}">${F.fmtClock(workedMsLive(r))}</b>
+        <span class="trk-sig" style="color:${c}"><span class="dot-live" style="background:${c}"></span>${r.point ? agoText(m) : F.T('لا يشارك')}${bat}</span></div>`;
+    } else if (r.state === 'done') {
+      right = `<div class="trk-right"><b class="num">${r.worked_minutes ? F.fmtDuration(r.worked_minutes * 60000) : '—'}</b><span class="muted tiny">${F.T('ساعات العمل')}</span></div>`;
+    }
+    const cls = STATE_CLS[r.state] || 'mute';
+    return `<div class="item tap trk-item ${isLost(r) ? 'lost' : ''}" data-emp="${r.employee_id}">
+      <div class="avatar trk-av ${cls}">${F.esc(initials2(r.name))}</div>
       <div class="meta"><div class="t">${F.esc(r.name || '')}</div>
-        <div class="s"><span class="dot-live" style="background:${liveColor(m)}"></span>${ageText(m)} · ${F.T('منذ')} <span class="num">${F.fmtTime(r.since, state.tz)}</span> ${bat}</div></div>
-      ${r.point ? `<span class="icon-btn sm" aria-label="${F.T('المسار')}">${F.ICONS.pin}</span>` : `<span class="chip tiny mute">${F.T('بانتظار الموقع')}</span>`}</div>`;
+        <div class="s">${stateLine(r, tz)}${deptOf(r) ? ' · ' + F.esc(deptOf(r)) : ''}</div></div>
+      ${right}</div>`;
   }
 
-  // Draw/refresh the live markers. fit=true zooms to show everyone (first load only).
-  function drawLive(fit) {
-    const L = window.L, d = state.live;
+  function drawTrkList() {
+    const list = $('#trkList'); if (!list) return;
+    const rows = state.trk.rows.filter(trkMatches);
+    // working first (signal lost on top), then by name
+    const order = { working: 0, done: 1, not_yet: 2, absent: 3, weekend: 4 };
+    rows.sort((a, b) => (order[a.state] - order[b.state]) || (isLost(b) - isLost(a)) || String(a.name).localeCompare(String(b.name), 'ar'));
+    list.innerHTML = rows.length ? rows.map(trkRow).join('') :
+      `<div class="card empty"><div class="ico">🛰️</div>${F.T(state.trkFilter === 'working' ? 'لا يوجد أحد على رأس العمل الآن' : 'لا توجد نتائج')}</div>`;
+    list.querySelectorAll('[data-emp]').forEach((el) => el.onclick = () => trkDetail(state.trk.rows.find((x) => x.employee_id === el.dataset.emp)));
+  }
+
+  function drawTrkMarkers(fit) {
+    const L = window.L;
     if (!state.map || !state.mapLive) return;
     state.mapLive.clearLayers();
+    const shown = state.trk.rows.filter((r) => r.point && trkMatches(r));
     const pts = [];
-    d.rows.forEach((r) => {
-      if (!r.point) return;
-      const m = ageMin(r.point.at, d.server_now);
-      const mk = L.marker([r.point.lat, r.point.lng], { icon: mapPin(liveColor(m), initials(r.name)) }).addTo(state.mapLive);
-      mk.bindPopup(`<b>${F.esc(r.name || '')}</b><br>${ageText(m)}${r.point.battery != null ? ' · 🔋 ' + r.point.battery + '%' : ''}${r.point.accuracy != null ? '<br>' + F.T('دقة') + ' ±' + r.point.accuracy + ' ' + F.T('م') : ''}`);
+    shown.forEach((r) => {
+      const m = ageMin(r.point.at);
+      const mk = L.marker([r.point.lat, r.point.lng], { icon: mapPin(liveColor(m), initials2(r.name)) }).addTo(state.mapLive);
+      mk.bindTooltip(`${F.esc(r.name || '')} · ${agoText(m)}`, { direction: 'top', offset: [0, -30] });
+      mk.on('click', () => trkDetail(r));
       pts.push([r.point.lat, r.point.lng]);
     });
-    // keep the list's "age" text fresh without rebuilding the map
-    const list = document.querySelector('#liveList');
-    if (list && !fit) { const y = window.scrollY; list.innerHTML = d.rows.length ? d.rows.map(liveRow).join('') : list.innerHTML; window.scrollTo({ top: y });
-      document.querySelectorAll('#liveList [data-live]').forEach((el) => { el.onclick = () => { const r = state.live.rows.find((x) => x.employee_id === el.dataset.live); if (r && r.point) state.map.setView([r.point.lat, r.point.lng], 16); showTrail(el.dataset.live); }; }); }
+    const hint = $('#trkMapHint');
+    if (hint) {
+      const onShift = state.trk.rows.filter((r) => r.state === 'working' && trkMatches(r)).length;
+      hint.hidden = !!pts.length;
+      hint.textContent = F.T(onShift ? 'لا توجد مواقع بعد — تظهر عندما يستخدم الموظف تطبيق الهاتف أثناء الدوام' : 'تظهر المواقع للموظفين أثناء الدوام فقط');
+    }
     if (fit && pts.length) state.map.fitBounds(pts, { padding: [40, 40], maxZoom: 16 });
   }
 
-  // Draw one worker's path for today.
-  async function showTrail(empId) {
-    try {
-      const d = await call('alfikr_admin_trail', { p_employee_id: empId });
+  function tickTracker() {
+    if (!state.trk) return;
+    document.querySelectorAll('[data-tick]').forEach((el) => {
+      const r = state.trk.rows.find((x) => x.employee_id === el.dataset.tick);
+      if (r) el.textContent = F.fmtClock(workedMsLive(r));
+    });
+  }
+
+  // One employee: today's times + their route for any day (only shift-time points exist).
+  function trkDetail(r) {
+    if (!r) return;
+    const tz = state.trk.timezone;
+    let date = state.trk.today;
+    const wa = waLink(r.phone, '');
+    F.sheet(`
+      <div class="row" style="margin-bottom:12px"><div class="avatar trk-av ${STATE_CLS[r.state] || 'mute'}">${F.esc(initials2(r.name))}</div>
+        <div style="flex:1"><h3 style="margin:0">${F.esc(r.name || '')}</h3>
+          <div class="muted small">${[r.job_title, deptOf(r)].filter(Boolean).map(F.esc).join(' · ')}</div></div></div>
+      <div class="card" style="box-shadow:none">
+        <div class="kv"><span class="k">${F.T('الحالة')}</span><span class="v">${stateLine(r, tz)}</span></div>
+        <div class="kv"><span class="k">${F.T('الحضور')}</span><span class="v num">${r.check_in ? F.fmtTime(r.check_in, tz) : '—'}</span></div>
+        <div class="kv"><span class="k">${F.T('الانصراف')}</span><span class="v num">${r.state === 'done' ? F.fmtTime(r.check_out, tz) : '—'}</span></div>
+        <div class="kv"><span class="k">${F.T('ساعات العمل اليوم')}</span><span class="v num" data-tick="${r.state === 'working' ? r.employee_id : ''}">${F.fmtClock(workedMsLive(r))}</span></div>
+        ${r.in_site ? `<div class="kv"><span class="k">${F.T('موقع البصمة')}</span><span class="v">${F.esc(r.in_site)}</span></div>` : ''}
+        ${r.state === 'working' ? `<div class="kv"><span class="k">${F.T('آخر موقع')}</span><span class="v">${r.point ? agoText(ageMin(r.point.at)) + (r.point.battery != null ? ' · 🔋' + r.point.battery + '%' : '') : F.T('لا يشارك')}</span></div>` : ''}
+      </div>
+      <div class="trk-daynav"><button class="icon-btn sm" id="tdPrev" aria-label="${F.T('اليوم السابق')}">›</button>
+        <b id="tdDate"></b><button class="icon-btn sm" id="tdNext" aria-label="${F.T('اليوم التالي')}">‹</button></div>
+      <div id="tdMap" class="trk-daymap"></div>
+      <div class="trk-daystats muted small" id="tdStats"></div>
+      <div class="grid-2" style="margin-top:12px">
+        <a class="btn ghost" style="text-decoration:none" href="tel:${F.esc(toDigits(r.phone))}">${F.T('اتصال')}</a>
+        ${wa ? `<a class="btn ghost" style="text-decoration:none" href="${wa}" target="_blank" rel="noopener">${F.ICONS.whatsapp || ''} ${F.T('واتساب')}</a>` : '<span></span>'}
+      </div>
+      <button class="btn ghost block" data-close style="margin-top:10px">${F.T('إغلاق')}</button>`, (el) => {
       const L = window.L;
-      if (!state.mapTrail) return;
-      state.mapTrail.clearLayers();
-      const line = d.points.map((p) => [p.lat, p.lng]);
-      if (!line.length) { F.toast(F.T('لا يوجد مسار مسجّل اليوم'), 'warn'); return; }
-      L.polyline(line, { color: '#0f766e', weight: 4, opacity: .85 }).addTo(state.mapTrail);
-      d.points.forEach((p, i) => {
-        const first = i === 0, last = i === d.points.length - 1;
-        L.circleMarker([p.lat, p.lng], { radius: first || last ? 7 : 3.5, color: '#fff', weight: first || last ? 2 : 1, fillColor: last ? '#dc2626' : first ? '#16a34a' : '#0f766e', fillOpacity: 1 })
-          .addTo(state.mapTrail).bindPopup(`${F.fmtTime(p.at, d.timezone)}${p.accuracy != null ? ' · ±' + p.accuracy + ' ' + F.T('م') : ''}`);
-      });
-      state.map.fitBounds(line, { padding: [50, 50], maxZoom: 17 });
-    } catch (e) { fail(e); }
+      const m = L.map($('#tdMap', el), { zoomControl: true }).setView(r.point ? [r.point.lat, r.point.lng] : [23.9, 45.1], r.point ? 15 : 5);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(m);
+      const layer = L.layerGroup().addTo(m);
+      setTimeout(() => m.invalidateSize(), 320);
+      async function show() {
+        $('#tdDate', el).textContent = date === state.trk.today ? F.T('اليوم') : F.fmtDate(date, { year: 'numeric' });
+        $('#tdNext', el).disabled = date >= state.trk.today;
+        $('#tdStats', el).textContent = F.T('جارٍ التحميل…');
+        layer.clearLayers();
+        try {
+          const t = await call('alfikr_admin_trail', { p_employee_id: r.employee_id, p_date: date });
+          const pts = t.points || [];
+          if (!pts.length) { $('#tdStats', el).textContent = F.T('لا يوجد مسار مسجّل لهذا اليوم'); return; }
+          const line = pts.map((p) => [p.lat, p.lng]);
+          L.polyline(line, { color: '#0f766e', weight: 4, opacity: .85 }).addTo(layer);
+          pts.forEach((p, i) => {
+            const first = i === 0, last = i === pts.length - 1;
+            L.circleMarker([p.lat, p.lng], { radius: first || last ? 7 : 3, color: '#fff', weight: first || last ? 2 : 1,
+              fillColor: last ? '#dc2626' : first ? '#16a34a' : '#0f766e', fillOpacity: 1 })
+              .addTo(layer).bindTooltip(F.fmtTime(p.at, tz));
+          });
+          let meters = 0;
+          for (let i = 1; i < pts.length; i++) {
+            const a = pts[i - 1], b = pts[i];
+            if ((a.accuracy || 0) <= 100 && (b.accuracy || 0) <= 100) meters += F.distanceM(a.lat, a.lng, b.lat, b.lng);
+          }
+          m.fitBounds(line, { padding: [30, 30], maxZoom: 17 });
+          $('#tdStats', el).innerHTML = `${F.T('من')} <span class="num">${F.fmtTime(pts[0].at, tz)}</span> ${F.T('إلى')} <span class="num">${F.fmtTime(pts[pts.length - 1].at, tz)}</span> · ` +
+            `<span class="num">${(meters / 1000).toFixed(1)}</span> ${F.T('كم')} · <span class="num">${pts.length}</span> ${F.T('نقطة')}`;
+        } catch (e) { $('#tdStats', el).textContent = F.errorText(e); }
+      }
+      $('#tdPrev', el).onclick = () => { date = F.addDays(date, -1); show(); };
+      $('#tdNext', el).onclick = () => { if (date < state.trk.today) { date = F.addDays(date, 1); show(); } };
+      show();
+    });
   }
 
   /* ───────── SETTINGS ───────── */

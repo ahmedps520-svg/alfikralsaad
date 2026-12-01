@@ -633,6 +633,46 @@ const actions = {
     return { date, timezone: s.timezone, employee: emp || null, points: pts || [] };
   },
 
+  // Dashboard live tracker: EVERY active employee with today's state, worked time and — only for
+  // those on shift right now — their latest location point. Off-shift employees never get a location.
+  //   state: working (checked in now) · done (checked out) · not_yet (shift hasn't started)
+  //          · absent (shift started, no check-in) · weekend (day off, no check-in)
+  async admin_tracker(db, a) {
+    const [, s] = await Promise.all([requireAdmin(db, a.p_token), settings(db)]);
+    const local = localParts(s.timezone);
+    const today = local.date;
+    const weekend = String(s.weekend_days == null ? '5' : s.weekend_days).split(',').filter((x) => x !== '').map(Number);
+    const isWeekend = weekend.includes(new Date(today + 'T12:00:00Z').getUTCDay());
+    const [emps, att] = await Promise.all([
+      db.select('employees', 'select=id,name,phone,national_id,code,job_title,department,shift_start,shift_end,active&order=name.asc'),
+      db.select('attendance', `work_date=eq.${today}&select=employee_id,check_in,check_out,last_in,worked_minutes,status,in_site,out_site`),
+    ]);
+    const attBy = {}; att.forEach((r) => { attBy[r.employee_id] = r; });
+    const active = emps.filter((e) => Number(e.active));
+    const working = active.filter((e) => attBy[e.id] && attBy[e.id].last_in);
+    // latest point per on-shift employee (one small query each, so no row cap can hide anyone)
+    const pts = await Promise.all(working.map((e) => db.one('locations',
+      `employee_id=eq.${q(e.id)}&work_date=eq.${today}&select=at,lat,lng,accuracy,speed,battery&order=at.desc`)));
+    const ptBy = {}; working.forEach((e, i) => { ptBy[e.id] = pts[i]; });
+    const rows = active.map((e) => {
+      const r = attBy[e.id];
+      let state;
+      if (r && r.last_in) state = 'working';
+      else if (r && r.check_in) state = 'done';
+      else if (isWeekend) state = 'weekend';
+      else state = local.minutes < hmToMin(e.shift_start) ? 'not_yet' : 'absent';
+      return {
+        employee_id: e.id, name: e.name, phone: e.phone, national_id: e.national_id, code: e.code,
+        job_title: e.job_title, department: e.department, shift_start: e.shift_start, shift_end: e.shift_end,
+        state, status: r ? r.status : null,
+        check_in: r ? r.check_in : null, last_in: r ? r.last_in : null, check_out: r ? r.check_out : null,
+        worked_minutes: r ? Number(r.worked_minutes || 0) : 0, in_site: r ? r.in_site : null, out_site: r ? r.out_site : null,
+        point: state === 'working' ? (ptBy[e.id] || null) : null,
+      };
+    });
+    return { server_now: nowIso(), today, timezone: s.timezone, weekend: isWeekend, rows };
+  },
+
   // Safety papers: the app photographs the pages and builds one PDF on the phone; this stores it.
   async emp_upload_doc(db, a) {
     const e = await requireEmployee(db, a.p_token);
