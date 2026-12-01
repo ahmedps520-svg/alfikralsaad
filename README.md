@@ -76,3 +76,9 @@ The iOS twin of the Android app: the same site in a `WKWebView`, the same `windo
 3. Monthly: rebuilds so employees always have a non-expired TestFlight build (they expire after 90 days).
 
 Repository secrets used: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (App Store Connect API key, Admin role), `APPLE_TEAM_ID`, and `REVIEW_DEMO_ID` / `REVIEW_DEMO_PIN` (the "Apple Review" demo employee used by Apple's reviewers). The privacy policy Apple asks for is `privacy.html`.
+
+## Google Play & the download screen
+
+- `store/GOOGLE_PLAY_SETUP.md` — the account-owner steps for Google Play, with every form answer ready to paste. `store/play/` holds the listing graphics (512 icon, 1024×500 feature graphic, 1080×1920 screenshots, Arabic + English).
+- The Android app targets API 36 (Play requirement since Aug 2026), builds a signed `.aab` with the upload key from the `ANDROID_*` secrets, and uploads to Play when `PLAY_SERVICE_ACCOUNT_JSON` is set and `android/play.json` has `"upload": true`.
+- `APP_LINKS` in `assets/core.js`: once both store links are filled in, the employee website shows a "download the app" screen in normal browsers (the apps still load the site inside them; `?web=1` opens the site anyway). The admin dashboard is unaffected.

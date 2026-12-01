@@ -117,3 +117,14 @@
 .lochelp-steps { list-style: none; margin: 16px 0 18px; padding: 0; text-align: start; display: grid; gap: 10px; }
 .lochelp-steps li { display: flex; gap: 10px; align-items: flex-start; background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; font-size: 14px; line-height: 1.7; }
 .lochelp-steps .n { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 700; margin-top: 2px; }
+
+/* "download the app" screen (shown in browsers once the apps are in the stores) */
+.getapp-card { text-align: center; }
+.store-btns { display: grid; gap: 12px; }
+.store-btn { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 14px 18px; border-radius: 16px; text-decoration: none; background: var(--surface-2); color: var(--ink); border: 1px solid var(--line); transition: transform .15s; }
+.store-btn:active { transform: scale(.98); }
+.store-btn.primary { background: #0b1514; color: #fff; border-color: #0b1514; }
+.store-btn svg { width: 30px; height: 30px; flex: none; }
+.store-btn span { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.2; }
+.store-btn small { font-size: 12px; opacity: .8; }
+.store-btn b { font-size: 20px; direction: ltr; }

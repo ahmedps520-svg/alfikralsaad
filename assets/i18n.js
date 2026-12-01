@@ -96,6 +96,14 @@
     'فعّل خدمة الموقع في جهازك.': 'Turn on location on your device.',
     'اسمح للمتصفح بالوصول إلى الموقع من إعدادات الجهاز، ثم من إعدادات الموقع في المتصفح.': 'Allow the browser to use location in the device settings, then in the browser’s site settings.',
 
+    // download-the-app screen
+    'للآيفون': 'For iPhone',
+    'للأندرويد': 'For Android',
+    'حمّل تطبيق الحضور': 'Download the attendance app',
+    'أصبح تسجيل الحضور والانصراف من تطبيق الهاتف فقط.': 'Check-in and check-out now happen in the phone app only.',
+    'بعد التثبيت سجّل الدخول برقم الهوية والرمز السري نفسه.': 'After installing, sign in with the same ID and PIN.',
+    'افتح هذه الصفحة من هاتفك لتحميل التطبيق.': 'Open this page on your phone to download the app.',
+
     // live map
     'المتابعة': 'Live',
     'المتابعة المباشرة': 'Live tracking',
