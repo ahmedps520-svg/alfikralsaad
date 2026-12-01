@@ -117,17 +117,118 @@
     return new Promise((resolve) => {
       if (state.pos && state.geo === 'ok' && Date.now() - state.pos.at < 30e3) return resolve(state.pos);
       if (!('geolocation' in navigator)) return resolve(state.pos);
-      navigator.geolocation.getCurrentPosition(
-        (p) => { state.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() }; state.geo = 'ok'; resolve(state.pos); },
-        (err) => { state.geo = err.code === 1 ? 'denied' : 'error'; if (err.code === 1) state.pos = null; resolve(state.pos); },
-        { enableHighAccuracy: true, maximumAge: 10000, timeout: 10000 }
-      );
+      const got = (p) => { state.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() }; state.geo = 'ok'; resolve(state.pos); };
+      const failed = (err) => { state.geo = err.code === 1 ? 'denied' : 'error'; if (err.code === 1) state.pos = null; resolve(state.pos); };
+      navigator.geolocation.getCurrentPosition(got, (err) => {
+        if (err.code === 1) return failed(err);
+        // GPS timed out / unavailable (common indoors on iPhone): accept a quicker Wi-Fi/cell position.
+        navigator.geolocation.getCurrentPosition(got, failed, { enableHighAccuracy: false, maximumAge: 60000, timeout: 15000 });
+      }, { enableHighAccuracy: true, maximumAge: 10000, timeout: 10000 });
     });
   }
+  // Ask the phone again (after the employee changed a setting, or came back from the Settings app).
+  // iOS keeps a refused watch refused, so the old watch is dropped and a new one started.
+  function restartGeo() {
+    if (watchId != null && 'geolocation' in navigator) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    if (state.geo !== 'ok') state.geo = 'pending';
+    startGeo();
+    updateLoc();
+    return freshPosition().then((p) => { updateLoc(); return p; });
+  }
+
+  // Which phone / browser this is, so the help shows the exact steps for it.
+  function device() {
+    const ua = navigator.userAgent || '';
+    const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    if (ios) {
+      if (/FBAN|FBAV|Instagram|Snapchat|Line\/|TikTok|musical_ly/i.test(ua)) return 'ios-inapp';
+      if (/CriOS/i.test(ua)) return 'ios-chrome';
+      if (/FxiOS|EdgiOS|OPiOS|DuckDuckGo|YaBrowser/i.test(ua)) return 'ios-other';
+      return 'ios-safari';
+    }
+    if (/Android/i.test(ua)) return /SamsungBrowser/i.test(ua) ? 'android-samsung' : 'android-chrome';
+    return 'other';
+  }
+  const LOC_STEPS = {
+    'ios-safari': [
+      'افتح الإعدادات ← الخصوصية والأمان ← خدمات الموقع، وتأكد أنها مفعّلة.',
+      'في نفس الصفحة اختر «مواقع Safari» ← «أثناء استخدام التطبيق»، وفعّل «الموقع الدقيق».',
+      'ارجع إلى Safari، واضغط زر «aA» أو «⋯» بجانب العنوان ← إعدادات موقع الويب ← الموقع ← «السماح».',
+      'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» إذا سُئلت.',
+    ],
+    'ios-chrome': [
+      'افتح الإعدادات ← الخصوصية والأمان ← خدمات الموقع، وتأكد أنها مفعّلة.',
+      'في الإعدادات انزل إلى «Chrome» ← الموقع ← «أثناء استخدام التطبيق»، وفعّل «الموقع الدقيق».',
+      'ارجع إلى Chrome واضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
+      'إذا لم يظهر السؤال: اضغط الأيقونة بجانب العنوان ← الأذونات ← الموقع ← تشغيل.',
+    ],
+    'ios-other': [
+      'افتح الإعدادات ← الخصوصية والأمان ← خدمات الموقع، وتأكد أنها مفعّلة.',
+      'في الإعدادات اختر اسم المتصفح الذي تستخدمه ← الموقع ← «أثناء استخدام التطبيق».',
+      'ارجع إلى المتصفح واضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح».',
+      'إذا استمرت المشكلة، افتح الرابط في Safari.',
+    ],
+    'ios-inapp': [
+      'أنت تفتح الصفحة داخل تطبيق آخر، وهو لا يسمح بالموقع.',
+      'اضغط «⋯» أو أيقونة المشاركة ← «فتح في Safari»، أو انسخ الرابط والصقه في Safari.',
+      'في Safari اضغط «السماح» عند سؤال الموقع.',
+    ],
+    'android-chrome': [
+      'اسحب شريط الإشعارات من الأعلى وفعّل «الموقع».',
+      'في Chrome اضغط الأيقونة بجانب العنوان ← الأذونات ← الموقع ← السماح.',
+      'إذا لم تنجح: الإعدادات ← التطبيقات ← Chrome ← الأذونات ← الموقع ← «السماح أثناء استخدام التطبيق».',
+      'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
+    ],
+    'android-samsung': [
+      'اسحب شريط الإشعارات من الأعلى وفعّل «الموقع».',
+      'الإعدادات ← التطبيقات ← Samsung Internet ← الأذونات ← الموقع ← «السماح أثناء استخدام التطبيق».',
+      'في المتصفح: القائمة ☰ ← الإعدادات ← المواقع والتنزيلات ← أذونات المواقع ← الموقع، واسمح لهذه الصفحة.',
+      'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
+    ],
+    other: [
+      'فعّل خدمة الموقع في جهازك.',
+      'اسمح للمتصفح بالوصول إلى الموقع من إعدادات الجهاز، ثم من إعدادات الموقع في المتصفح.',
+      'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
+    ],
+  };
+  const APK_URL = 'https://github.com/ahmedps520-svg/alfikralsaad/releases/download/android-latest/alfikr-attendance.apk';
+
+  // Step-by-step help for turning location on, for this exact phone and browser.
+  let helpOpen = false;
+  function locationHelp() {
+    if (helpOpen) return;
+    helpOpen = true;
+    const d = device();
+    const steps = (LOC_STEPS[d] || LOC_STEPS.other).map((s, i) =>
+      `<li><span class="n num">${i + 1}</span><span>${F.esc(F.T(s))}</span></li>`).join('');
+    const isAndroid = d.startsWith('android');
+    F.sheet(`
+      <div class="lochelp">
+        <div class="lochelp-ico">${F.ICONS.pin}</div>
+        <h3>${F.esc(F.T('اسمح بالوصول إلى الموقع'))}</h3>
+        <p class="muted small">${F.esc(F.T('البصمة تحتاج موقعك الحالي، والهاتف يمنع المتصفح من الوصول إليه الآن. اتبع الخطوات:'))}</p>
+        <ol class="lochelp-steps">${steps}</ol>
+        <button class="btn block" id="lhRetry">${F.esc(F.T('إعادة المحاولة'))}</button>
+        <button class="btn ghost block" id="lhReload" style="margin-top:10px">${F.esc(F.T('إعادة تحميل الصفحة'))}</button>
+        ${isAndroid ? `<a class="btn ghost block" style="margin-top:10px;text-decoration:none" href="${APK_URL}">${F.esc(F.T('أو حمّل تطبيق أندرويد'))}</a>` : ''}
+      </div>`, (el, close) => {
+      $('#lhReload', el).onclick = () => location.reload();
+      $('#lhRetry', el).onclick = async (ev) => {
+        const b = ev.currentTarget;
+        F.busy(b, true);
+        const p = await restartGeo();
+        F.busy(b, false);
+        if (p && state.geo === 'ok') { close(); F.toast(F.T('تم تفعيل الموقع'), 'ok'); }
+        else F.toast(F.T(state.geo === 'denied' ? 'ما زال الموقع غير مسموح، اتبع الخطوات ثم أعد تحميل الصفحة' : 'تعذّر تحديد موقعك، تأكد أن خدمة الموقع مفعّلة'), 'bad');
+      };
+    }, () => { helpOpen = false; });
+  }
+
   // Check-in/out needs location ON (the position is logged with the selfie). Employees can be anywhere.
   function locInfo() {
     if (state.geo === 'unsupported') return { ok: false, cls: 'bad', text: 'جهازك لا يدعم تحديد الموقع' };
-    if (state.geo === 'denied') return { ok: false, cls: 'bad', text: 'الموقع مغلق · فعّله واسمح للمتصفح بالوصول' };
+    if (state.geo === 'denied') return { ok: false, cls: 'bad', text: 'الموقع غير مسموح · اضغط هنا للحل' };
     if (!state.pos) {
       return state.geo === 'error'
         ? { ok: false, cls: 'bad', text: 'تعذّر تحديد موقعك · تأكد أن خدمة الموقع مفعّلة' }
@@ -140,8 +241,10 @@
     const el = $('#loc');
     if (!el) return;
     const i = locInfo();
-    el.className = 'loc ' + i.cls;
+    el.className = 'loc ' + i.cls + (i.ok ? '' : ' tap');
     el.innerHTML = `<span class="dot"></span>${F.esc(i.text)}`;
+    el.setAttribute('role', i.ok ? 'status' : 'button');
+    el.onclick = i.ok ? null : () => (state.geo === 'pending' ? restartGeo() : locationHelp());
     const btn = $('#punchBtn');
     if (!btn || btn.classList.contains('loading') || btn.classList.contains('success')) return;
     btn.classList.toggle('locked', !i.ok);
@@ -311,7 +414,11 @@
       $('.hint', btn).textContent = 'نحدد موقعك…';
       pos = await freshPosition();
       updateLoc();
-      if (!pos || state.geo !== 'ok') return F.toast(locInfo().text, 'bad');
+      if (!pos || state.geo !== 'ok') {
+        updateLoc();
+        if (state.geo === 'denied' || state.geo === 'unsupported') return locationHelp();
+        return F.toast(locInfo().text, 'bad');
+      }
     }
     // 2) live selfie (+ optional site name)
     const shot = await selfieSheet(ps);
@@ -636,8 +743,12 @@
   window.addEventListener('fikr:lang', () => { if (state.me && !$('#app').classList.contains('hidden')) render(); });
 
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.token && state.me) refresh();
+    if (document.visibilityState !== 'visible' || !state.token || !state.me) return;
+    refresh();
+    // back from the phone's Settings → check location again without a reload
+    if (state.geo !== 'ok') restartGeo();
   });
+  window.addEventListener('pageshow', (e) => { if (e.persisted && state.me && state.geo !== 'ok') restartGeo(); });
 
   boot();
 })();
