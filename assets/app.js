@@ -29,9 +29,12 @@
     const apple = `<a class="store-btn ${ios ? 'primary' : ''}" href="${F.esc(L.ios)}" rel="noopener">
         <svg viewBox="0 0 24 24" fill="currentColor"><path d="M16.4 12.6c0-2.3 1.9-3.4 2-3.5-1.1-1.6-2.8-1.8-3.4-1.8-1.4-.1-2.8.9-3.5.9-.7 0-1.8-.8-3-.8-1.5 0-3 .9-3.8 2.3-1.6 2.8-.4 7 1.2 9.3.8 1.1 1.7 2.4 2.9 2.3 1.2 0 1.6-.7 3-.7s1.8.7 3 .7c1.3 0 2.1-1.1 2.8-2.3.9-1.3 1.3-2.6 1.3-2.6s-2.5-1-2.5-3.8zM14.2 5.8c.6-.8 1.1-1.8 1-2.8-.9 0-2 .6-2.7 1.4-.6.7-1.1 1.7-1 2.7 1 .1 2-.5 2.7-1.3z"/></svg>
         <span><small>${F.esc(F.T('للآيفون'))}</small><b>App Store</b></span></a>`;
+    const direct = /\.apk(\?|$)/i.test(L.android); // no Google Play: the APK is downloaded directly
     const google = `<a class="store-btn ${android ? 'primary' : ''}" href="${F.esc(L.android)}" rel="noopener">
-        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 2.8v18.4c0 .3.2.6.4.7L14.6 12 4.4 2.1c-.2.1-.4.4-.4.7zm11.6 8.2 2.9-2.9-12.2-7c-.2-.1-.4-.1-.6-.1l9.9 10zm0 2L5.7 23c.2 0 .4 0 .6-.1l12.2-7-2.9-2.9zm5.8-2.3-2.4-1.4-3.1 3.1 3.1 3.1 2.4-1.4c.7-.4.7-1.1 0-1.4z"/></svg>
-        <span><small>${F.esc(F.T('للأندرويد'))}</small><b>Google Play</b></span></a>`;
+        ${direct
+          ? '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.5 19.4 6.4a.4.4 0 0 0-.7-.4l-1.8 3.2A10.9 10.9 0 0 0 12 8.2c-1.8 0-3.4.4-4.9 1L5.3 6a.4.4 0 0 0-.7.4l1.8 3.1C3.5 11 1.6 13.8 1.3 17h21.4c-.3-3.2-2.2-6-5.1-7.5zM7 14.4a1 1 0 1 1 0-2.1 1 1 0 0 1 0 2.1zm10 0a1 1 0 1 1 0-2.1 1 1 0 0 1 0 2.1z"/></svg>'
+          : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 2.8v18.4c0 .3.2.6.4.7L14.6 12 4.4 2.1c-.2.1-.4.4-.4.7zm11.6 8.2 2.9-2.9-12.2-7c-.2-.1-.4-.1-.6-.1l9.9 10zm0 2L5.7 23c.2 0 .4 0 .6-.1l12.2-7-2.9-2.9zm5.8-2.3-2.4-1.4-3.1 3.1 3.1 3.1 2.4-1.4c.7-.4.7-1.1 0-1.4z"/></svg>'}
+        <span><small>${F.esc(F.T(direct ? 'تحميل مباشر' : 'للأندرويد'))}</small><b>${direct ? 'Android' : 'Google Play'}</b></span></a>`;
     $('#login').classList.add('hidden');
     $('#app').classList.add('hidden');
     $('#tabbar').classList.add('hidden');
@@ -45,7 +48,8 @@
       </div>
       <div class="auth-card getapp-card">
         <div class="store-btns">${android ? google + apple : apple + google}</div>
-        <p class="muted small" style="margin:16px 0 0">${F.esc(F.T(ios || android ? 'بعد التثبيت سجّل الدخول برقم الهوية والرمز السري نفسه.' : 'افتح هذه الصفحة من هاتفك لتحميل التطبيق.'))}</p>
+        ${direct && android ? `<p class="muted small" style="margin:16px 0 0">${F.esc(F.T('بعد التحميل افتح الملف، وإذا طُلب منك اسمح بالتثبيت من هذا المصدر.'))}</p>` : ''}
+        <p class="muted small" style="margin:12px 0 0">${F.esc(F.T(ios || android ? 'بعد التثبيت سجّل الدخول برقم الهوية والرمز السري نفسه.' : 'افتح هذه الصفحة من هاتفك لتحميل التطبيق.'))}</p>
       </div>`;
     el.classList.remove('hidden');
   }

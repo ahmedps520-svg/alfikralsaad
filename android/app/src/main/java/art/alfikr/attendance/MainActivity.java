@@ -60,7 +60,50 @@ public class MainActivity extends Activity {
 
         if (!prefs.getBoolean("consent_asked", false)) {
             web.postDelayed(this::showConsent, 900);
+        } else {
+            web.postDelayed(this::checkForUpdate, 2500);
         }
+    }
+
+    /* ---------- Updates without Google Play ---------- */
+    // Reads version.json from the GitHub release; if it lists a newer build, offers to download the new APK.
+    private void checkForUpdate() {
+        new Thread(() -> {
+            java.net.HttpURLConnection c = null;
+            try {
+                c = (java.net.HttpURLConnection) new java.net.URL(Config.UPDATE_URL).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(10000);
+                c.setInstanceFollowRedirects(true);
+                if (c.getResponseCode() != 200) return;
+                java.io.InputStream is = c.getInputStream();
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[1024]; int n;
+                while ((n = is.read(buf)) != -1) bo.write(buf, 0, n);
+                is.close();
+                org.json.JSONObject j = new org.json.JSONObject(bo.toString("UTF-8"));
+                long remote = j.optLong("versionCode", 0);
+                final String apk = j.optString("apk", Config.APK_URL);
+                android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+                long mine = Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+                if (remote <= mine) return;
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    new AlertDialog.Builder(this)
+                            .setTitle(R.string.update_title)
+                            .setMessage(R.string.update_body)
+                            .setPositiveButton(R.string.update_now, (d, w) -> {
+                                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(apk))); } catch (Exception ignored) {}
+                            })
+                            .setNegativeButton(R.string.later, null)
+                            .show();
+                });
+            } catch (Exception ignored) {
+                // offline or no version file yet — try again next launch
+            } finally {
+                if (c != null) c.disconnect();
+            }
+        }).start();
     }
 
     /**
@@ -102,6 +145,7 @@ public class MainActivity extends Activity {
                 .setPositiveButton(R.string.consent_agree, (d, w) -> {
                     prefs.edit().putBoolean(Config.KEY_CONSENT, true).putBoolean("consent_asked", true).apply();
                     requestInitialPermissions();
+                    web.postDelayed(this::checkForUpdate, 4000);
                 })
                 .setNegativeButton(R.string.consent_decline, (d, w) -> {
                     prefs.edit().putBoolean(Config.KEY_CONSENT, false).putBoolean("consent_asked", true).apply();

@@ -14,6 +14,10 @@ public final class Config {
     static final String API_URL = "https://api.forgebase.art/p/eavvmysvbnldzaevrtki/functions/v1/api";
     static final String ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJmb3JnZWJhc2UiLCJyZWYiOiJlYXZ2bXlzdmJubGR6YWV2cnRraSIsInJvbGUiOiJhbm9uIiwia2lkIjoiNzM2NzI0ZGMtYzE2My00NTUxLWJhMjItZDYyNTVmNjE2OTAwIiwiaWF0IjoxNzk1MzY1MjkzfQ.cIKnLN2Ssm5Mdbb4FETwph0ti1F4n1D2Ly_Epcg5a1M";
 
+    // Free distribution (no Google Play): the APK and a small version file live on the GitHub release.
+    static final String APK_URL = "https://github.com/ahmedps520-svg/alfikralsaad/releases/download/android-latest/alfikr-attendance.apk";
+    static final String UPDATE_URL = "https://github.com/ahmedps520-svg/alfikralsaad/releases/download/android-latest/version.json";
+
     static final String PREFS = "alfikr";
     static final String KEY_TOKEN = "emp_token";       // employee session token (set by the web app via the JS bridge)
     static final String KEY_CONSENT = "loc_consent";   // true once the employee agreed to location sharing

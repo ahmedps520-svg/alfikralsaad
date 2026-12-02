@@ -8,6 +8,11 @@
     <string name="consent_decline">ليس الآن</string>
 
 
+    <string name="update_title">تحديث جديد متوفر</string>
+    <string name="update_body">يتوفر إصدار أحدث من التطبيق. حمّله وثبّته لتحصل على آخر التحسينات — بياناتك تبقى كما هي.</string>
+    <string name="update_now">تحديث الآن</string>
+    <string name="later">لاحقاً</string>
+
     <string name="pick_file">اختيار ملف</string>
 
     <string name="loc_notif_title">مشاركة الموقع مفعّلة أثناء الدوام</string>

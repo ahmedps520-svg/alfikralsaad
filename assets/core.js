@@ -250,7 +250,7 @@
   // Add ?web=1 to the address to open the website anyway.
   const APP_LINKS = {
     ios: '',      // App Store / TestFlight link, e.g. https://apps.apple.com/app/id…
-    android: '',  // https://play.google.com/store/apps/details?id=art.alfikr.attendance
+    android: 'https://github.com/ahmedps520-svg/alfikralsaad/releases/download/android-latest/alfikr-attendance.apk', // direct download (no Google Play)
   };
 
   // Bridge to the Android app (window.AlfikrNative). In a normal browser these are safe no-ops.

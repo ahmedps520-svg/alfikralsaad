@@ -97,6 +97,8 @@
     'اسمح للمتصفح بالوصول إلى الموقع من إعدادات الجهاز، ثم من إعدادات الموقع في المتصفح.': 'Allow the browser to use location in the device settings, then in the browser’s site settings.',
 
     // download-the-app screen
+    'تحميل مباشر': 'Direct download',
+    'بعد التحميل افتح الملف، وإذا طُلب منك اسمح بالتثبيت من هذا المصدر.': 'After downloading, open the file and, if asked, allow installing from this source.',
     'للآيفون': 'For iPhone',
     'للأندرويد': 'For Android',
     'حمّل تطبيق الحضور': 'Download the attendance app',
