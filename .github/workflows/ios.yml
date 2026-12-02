@@ -16,7 +16,6 @@ on:
     paths:
       - 'ios/**'
       - '.github/workflows/ios.yml'
-      - '.github/scripts/asc.py'
   schedule:
     - cron: '17 3 1 * *'   # monthly fresh build — TestFlight builds expire after 90 days
 
