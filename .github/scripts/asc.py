@@ -269,6 +269,7 @@ FREQ_FIELDS = {"alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimul
                "horrorOrFearThemes", "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
                "sexualContentGraphicAndNudity", "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic",
                "violenceRealisticProlongedGraphicOrSadistic"}
+EXCLUDE_TERRITORIES = {"CHN"}  # China mainland needs extra compliance forms; not distributed there
 AGE_SKIP = {"kidsAgeBand", "ageRatingOverride", "ageRatingOverrideV2", "koreaAgeRatingOverride", "developerAgeRatingInfoUrl",
             "gracRatingClassificationNumber"}
 
@@ -356,12 +357,26 @@ def set_price_and_availability(app_id):
             "included": [{"type": "appPrices", "id": "${free}", "attributes": {"startDate": None},
                           "relationships": {"appPricePoint": {"data": {"type": "appPricePoints", "id": free["id"]}}}}]})
         log("Price set to Free" if r.status_code == 201 else f"::warning::price: {r.status_code} {r.text[:300]}")
-    if raw("GET", f"/apps/{app_id}/appAvailabilityV2").status_code != 200:
+    av = raw("GET", f"/apps/{app_id}/appAvailabilityV2")
+    if av.status_code == 200 and av.json().get("data"):
+        # keep excluded countries switched off on an existing availability
+        url = f"https://api.appstoreconnect.apple.com/v2/appAvailabilities/{av.json()['data']['id']}/territoryAvailabilities?include=territory&limit=200"
+        while url:
+            d = call("GET", url)
+            for ta in d["data"]:
+                terr = ((ta.get("relationships") or {}).get("territory") or {}).get("data") or {}
+                if terr.get("id") in EXCLUDE_TERRITORIES and ta["attributes"].get("available"):
+                    r = raw("PATCH", f"/territoryAvailabilities/{ta['id']}", {"data": {"type": "territoryAvailabilities",
+                            "id": ta["id"], "attributes": {"available": False}}})
+                    log(f"Removed {terr['id']} from availability" if r.status_code == 200 else
+                        f"::warning::could not remove {terr['id']}: {r.status_code} {r.text[:300]}")
+            url = (d.get("links") or {}).get("next")
+    else:
         terrs = []
         url = "/territories?limit=200"
         while url:
             d = call("GET", url)
-            terrs += [t["id"] for t in d["data"]]
+            terrs += [t["id"] for t in d["data"] if t["id"] not in EXCLUDE_TERRITORIES]
             url = (d.get("links") or {}).get("next")
         inc = [{"type": "territoryAvailabilities", "id": f"${{t{i}}}", "attributes": {"available": True},
                 "relationships": {"territory": {"data": {"type": "territories", "id": t}}}} for i, t in enumerate(terrs)]
