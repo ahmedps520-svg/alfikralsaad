@@ -562,8 +562,27 @@ def make_public():
         log("Review notes updated (no unlisted request)" if r.status_code == 200 else
             f"Review notes can't change while in review ({r.status_code})")
 
+
+def review_status():
+    """What App Review decided: App Store version + review submission, and the TestFlight beta review."""
+    app_id = find_app() or fail("App record not found.")
+    for v in call("GET", f"/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=5")["data"]:
+        a = v["attributes"]
+        log(f"App Store version {a.get('versionString')}: {a.get('appVersionState') or a.get('appStoreState')} (release {a.get('releaseType')})")
+    for sb in call("GET", f"/reviewSubmissions?filter[app]={app_id}&limit=10")["data"]:
+        a = sb["attributes"]
+        log(f"Review submission {sb['id'][:8]}: {a.get('state')} submitted {a.get('submittedDate')}")
+        r = raw("GET", f"/reviewSubmissions/{sb['id']}/items?limit=10")
+        if r.status_code == 200:
+            for it in r.json().get("data", []):
+                log(f"   item: {it['attributes'].get('state')}")
+    for b in list_builds(app_id, 3):
+        r = raw("GET", f"/builds/{b['id']}/betaAppReviewSubmission")
+        st = (r.json().get("data") or {}).get("attributes", {}).get("betaReviewState") if r.status_code == 200 else None
+        log(f"TestFlight build {b['version']}: beta review {st}")
+
 if __name__ == "__main__":
-    cmds = ("prepare", "distribute", "status", "appstore", "release", "public")
+    cmds = ("prepare", "distribute", "status", "appstore", "release", "public", "review")
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         fail("usage: asc.py prepare | distribute BUILD | status | appstore | release")
     if sys.argv[1] == "prepare":
@@ -576,5 +595,7 @@ if __name__ == "__main__":
         release()
     elif sys.argv[1] == "public":
         make_public()
+    elif sys.argv[1] == "review":
+        review_status()
     else:
         distribute(sys.argv[2])

@@ -7,7 +7,7 @@ on:
       action:
         description: 'submit = set up the listing and submit for review · release = release an approved version · status = list builds'
         type: choice
-        options: [submit, release, status, public]
+        options: [submit, release, status, public, review]
         default: submit
 
 permissions:
@@ -36,5 +36,6 @@ jobs:
             submit)  "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py appstore ;;
             release) "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py release ;;
             public)  "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py public ;;
+            review)  "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py review ;;
             *)       "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py status ;;
           esac
