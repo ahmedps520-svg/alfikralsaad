@@ -149,7 +149,7 @@
     if (watchId != null) return;
     watchId = navigator.geolocation.watchPosition(
       (p) => { state.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() }; state.geo = 'ok'; updateLoc(); },
-      (err) => { state.geo = err.code === 1 ? 'denied' : 'error'; if (err.code === 1) state.pos = null; updateLoc(); },
+      (err) => { state.geo = err.code === 1 ? 'denied' : 'error'; if (err.code === 1) state.pos = null; reportGeo(err); updateLoc(); },
       { enableHighAccuracy: true, maximumAge: 15000, timeout: 25000 }
     );
   }
@@ -159,7 +159,7 @@
       if (state.pos && state.geo === 'ok' && Date.now() - state.pos.at < 30e3) return resolve(state.pos);
       if (!('geolocation' in navigator)) return resolve(state.pos);
       const got = (p) => { state.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy, at: Date.now() }; state.geo = 'ok'; resolve(state.pos); };
-      const failed = (err) => { state.geo = err.code === 1 ? 'denied' : 'error'; if (err.code === 1) state.pos = null; resolve(state.pos); };
+      const failed = (err) => { state.geo = err.code === 1 ? 'denied' : 'error'; if (err.code === 1) state.pos = null; reportGeo(err); resolve(state.pos); };
       navigator.geolocation.getCurrentPosition(got, (err) => {
         if (err.code === 1) return failed(err);
         // GPS timed out / unavailable (common indoors on iPhone): accept a quicker Wi-Fi/cell position.
@@ -182,6 +182,7 @@
   function device() {
     const ua = navigator.userAgent || '';
     const ios = /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    if (F.native.present) return ios ? 'ios-app' : 'android-app';
     if (ios) {
       if (/FBAN|FBAV|Instagram|Snapchat|Line\/|TikTok|musical_ly/i.test(ua)) return 'ios-inapp';
       if (/CriOS/i.test(ua)) return 'ios-chrome';
@@ -227,13 +228,62 @@
       'في المتصفح: القائمة ☰ ← الإعدادات ← المواقع والتنزيلات ← أذونات المواقع ← الموقع، واسمح لهذه الصفحة.',
       'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
     ],
+    'android-app': [
+      'اسحب شريط الإشعارات من الأعلى وفعّل «الموقع».',
+      'افتح الإعدادات ← التطبيقات ← «الفكر الصاعد» ← الأذونات ← الموقع ← «السماح أثناء استخدام التطبيق»، وفعّل «استخدام الموقع الدقيق».',
+      'ارجع إلى التطبيق واضغط «إعادة المحاولة».',
+    ],
+    'ios-app': [
+      'افتح الإعدادات ← الخصوصية والأمان ← خدمات الموقع، وتأكد أنها مفعّلة.',
+      'في نفس الصفحة اختر «الفكر الصاعد» ← «أثناء استخدام التطبيق»، وفعّل «الموقع الدقيق».',
+      'ارجع إلى التطبيق واضغط «إعادة المحاولة».',
+    ],
     other: [
       'فعّل خدمة الموقع في جهازك.',
       'اسمح للمتصفح بالوصول إلى الموقع من إعدادات الجهاز، ثم من إعدادات الموقع في المتصفح.',
       'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
     ],
   };
+  const LOC_OFF_STEPS = {
+    ios: [
+      'افتح الإعدادات ← الخصوصية والأمان ← خدمات الموقع، وتأكد أنها مفعّلة.',
+      'إذا كانت مفعّلة: أطفئها وشغّلها مرة أخرى، أو أعد تشغيل الهاتف.',
+      'اقترب من نافذة أو اخرج قليلاً إذا كنت داخل مبنى، وتأكد من اتصال الإنترنت.',
+      'اضغط «إعادة المحاولة».',
+    ],
+    android: [
+      'اسحب شريط الإشعارات من الأعلى وفعّل «الموقع».',
+      'الإعدادات ← الموقع ← خدمات الموقع ← «دقة الموقع من Google»: فعّلها (تساعد داخل المباني).',
+      'اقترب من نافذة أو اخرج قليلاً إذا كنت داخل مبنى، وتأكد من اتصال الإنترنت.',
+      'اضغط «إعادة المحاولة».',
+    ],
+    other: [
+      'فعّل خدمة الموقع في جهازك وتأكد من اتصال الإنترنت.',
+      'اقترب من نافذة أو اخرج قليلاً إذا كنت داخل مبنى.',
+      'اضغط «إعادة المحاولة».',
+    ],
+  };
   const APK_URL = 'https://github.com/ahmedps520-svg/alfikralsaad/releases/download/android-latest/alfikr-attendance.apk';
+
+  // Tell HR why location failed on this phone (once per error per page load), so problems can be
+  // diagnosed from the dashboard instead of guessed.
+  const geoReported = new Set();
+  function reportGeo(err) {
+    const code = String(err && err.code != null ? err.code : 'unsupported');
+    if (!state.token || geoReported.has(code)) return;
+    geoReported.add(code);
+    const send = (perm) => F.rpc('alfikr_emp_client_log', {
+      p_token: state.token, p_kind: 'location', p_code: code, p_message: String((err && err.message) || '').slice(0, 200),
+      p_platform: device(), p_in_app: F.native.present, p_permission: perm || null,
+    }).catch(() => {});
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: 'geolocation' }).then((r) => send(r.state), () => send(null));
+        return;
+      }
+    } catch (e) {}
+    send(null);
+  }
 
   // Step-by-step help for turning location on, for this exact phone and browser.
   let helpOpen = false;
@@ -241,14 +291,16 @@
     if (helpOpen) return;
     helpOpen = true;
     const d = device();
-    const steps = (LOC_STEPS[d] || LOC_STEPS.other).map((s, i) =>
+    const off = state.geo === 'error'; // permission is fine, but no position (location off, indoors, no signal)
+    const list = off ? (LOC_OFF_STEPS[d.split('-')[0]] || LOC_OFF_STEPS.other) : (LOC_STEPS[d] || LOC_STEPS.other);
+    const steps = list.map((s, i) =>
       `<li><span class="n num">${i + 1}</span><span>${F.esc(F.T(s))}</span></li>`).join('');
-    const isAndroid = d.startsWith('android');
+    const isAndroid = d === 'android-chrome' || d === 'android-samsung';
     F.sheet(`
       <div class="lochelp">
         <div class="lochelp-ico">${F.ICONS.pin}</div>
-        <h3>${F.esc(F.T('اسمح بالوصول إلى الموقع'))}</h3>
-        <p class="muted small">${F.esc(F.T('البصمة تحتاج موقعك الحالي، والهاتف يمنع المتصفح من الوصول إليه الآن. اتبع الخطوات:'))}</p>
+        <h3>${F.esc(F.T(off ? 'تعذّر تحديد موقعك' : 'اسمح بالوصول إلى الموقع'))}</h3>
+        <p class="muted small">${F.esc(F.T(off ? 'الإذن مفعّل، لكن الهاتف لا يستطيع تحديد موقعك الآن. اتبع الخطوات:' : 'البصمة تحتاج موقعك الحالي، والهاتف يمنع الوصول إليه الآن. اتبع الخطوات:'))}</p>
         <ol class="lochelp-steps">${steps}</ol>
         <button class="btn block" id="lhRetry">${F.esc(F.T('إعادة المحاولة'))}</button>
         <button class="btn ghost block" id="lhReload" style="margin-top:10px">${F.esc(F.T('إعادة تحميل الصفحة'))}</button>
@@ -272,7 +324,7 @@
     if (state.geo === 'denied') return { ok: false, cls: 'bad', text: 'الموقع غير مسموح · اضغط هنا للحل' };
     if (!state.pos) {
       return state.geo === 'error'
-        ? { ok: false, cls: 'bad', text: 'تعذّر تحديد موقعك · تأكد أن خدمة الموقع مفعّلة' }
+        ? { ok: false, cls: 'bad', text: 'تعذّر تحديد موقعك · اضغط هنا للحل' }
         : { ok: false, cls: 'warn', text: 'جارٍ تحديد موقعك…' };
     }
     const acc = Math.round(state.pos.acc || 0);
@@ -457,7 +509,7 @@
       updateLoc();
       if (!pos || state.geo !== 'ok') {
         updateLoc();
-        if (state.geo === 'denied' || state.geo === 'unsupported') return locationHelp();
+        if (state.geo === 'denied' || state.geo === 'unsupported' || state.geo === 'error') return locationHelp();
         return F.toast(locInfo().text, 'bad');
       }
     }

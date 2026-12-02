@@ -1276,6 +1276,52 @@
     });
   }
 
+  // Devices signed in to the dashboard, with sign-out (one, or every other device).
+  async function devicesSheet() {
+    let res;
+    try { res = await call('alfikr_admin_sessions'); } catch (e) { return fail(e); }
+    const rows = res.items.map((d) => `<div class="item">
+        <div class="avatar ${d.current ? 'trk-av ok' : ''}">${F.ICONS.key}</div>
+        <div class="meta"><div class="t">${F.esc(d.device || F.T('جهاز غير معروف'))} ${d.current ? `<span class="pill ok">${F.T('هذا الجهاز')}</span>` : ''}</div>
+          <div class="s">${F.T('دخل')} ${F.fmtDate(d.created_at, { year: 'numeric' })} · <span class="num">${F.fmtTime(d.created_at, state.tz)}</span>${d.ip ? ` · <span class="num">${F.esc(d.ip)}</span>` : ''}</div></div>
+        ${d.current ? '' : `<button class="btn sm soft-danger" data-end="${d.id}">${F.T('إخراج')}</button>`}</div>`).join('');
+    F.sheet(`<h3 style="margin-top:0">${F.T('الأجهزة المسجّلة')}</h3>
+      <p class="muted small" style="margin-top:-4px">${F.T('كل جهاز دخل إلى لوحة التحكم خلال آخر 7 أيام. إذا رأيت جهازاً لا تعرفه، أخرجه ثم غيّر كلمة المرور.')}</p>
+      <div class="list">${rows}</div>
+      ${res.items.some((d) => !d.current) ? `<button class="btn soft-danger block" id="endAll" style="margin-top:14px">${F.T('إخراج كل الأجهزة الأخرى')}</button>` : ''}
+      <button class="btn ghost block" data-close style="margin-top:10px">${F.T('إغلاق')}</button>`, (el, close) => {
+      el.querySelectorAll('[data-end]').forEach((b) => b.onclick = async () => {
+        F.busy(b, true);
+        try { await call('alfikr_admin_end_session', { p_id: b.dataset.end }); b.closest('.item').remove(); F.toast(F.T('تم إخراج الجهاز'), 'ok'); }
+        catch (e) { fail(e); F.busy(b, false); }
+      });
+      const all = $('#endAll', el);
+      if (all) all.onclick = async () => {
+        F.busy(all, true);
+        try { const r = await call('alfikr_admin_end_session', { p_all: true }); close(); F.toast(F.T('تم إخراج الأجهزة الأخرى') + ` (${r.ended})`, 'ok'); }
+        catch (e) { fail(e); F.busy(all, false); }
+      };
+    });
+  }
+
+  // Location failures reported by employees' phones: who, when, which phone/browser, and why.
+  const GEO_CODE = { 1: 'رفض الإذن (الموقع غير مسموح)', 2: 'الموقع غير متاح (خدمة الموقع مغلقة أو لا توجد إشارة)', 3: 'انتهت المهلة (إشارة ضعيفة)', unsupported: 'الجهاز لا يدعم الموقع' };
+  const PLATFORM = { 'ios-safari': 'iPhone · Safari', 'ios-chrome': 'iPhone · Chrome', 'ios-other': 'iPhone · متصفح آخر', 'ios-inapp': 'iPhone · داخل تطبيق آخر',
+    'ios-app': 'تطبيق iPhone', 'android-chrome': 'Android · Chrome', 'android-samsung': 'Android · Samsung', 'android-app': 'تطبيق Android', other: 'جهاز آخر' };
+  async function geoLogsSheet() {
+    let res;
+    try { res = await call('alfikr_admin_client_logs'); } catch (e) { return fail(e); }
+    const rows = res.items.map((r) => `<div class="item">
+        <div class="avatar trk-av ${r.code === '1' ? 'bad' : 'mute'}">${F.esc(initials2(r.name))}</div>
+        <div class="meta"><div class="t">${F.esc(r.name || '—')}</div>
+          <div class="s"><b>${F.T(GEO_CODE[r.code] || ('خطأ ' + r.code))}</b><br>${F.T(PLATFORM[r.platform] || r.device_label || '')}${r.permission ? ` · ${F.T('الإذن')}: ${F.esc(r.permission)}` : ''}
+          · ${F.fmtDate(r.at, { year: undefined })} <span class="num">${F.fmtTime(r.at, state.tz)}</span></div></div></div>`).join('');
+    F.sheet(`<h3 style="margin-top:0">${F.T('مشاكل الموقع لدى الموظفين')}</h3>
+      <p class="muted small" style="margin-top:-4px">${F.T('«رفض الإذن» يُحل من إعدادات الهاتف. «غير متاح» أو «انتهت المهلة»: خدمة الموقع مغلقة أو الإشارة ضعيفة داخل المبنى.')}</p>
+      ${res.items.length ? `<div class="list">${rows}</div>` : `<div class="card empty"><div class="ico">✅</div>${F.T('لا توجد مشاكل مسجّلة')}</div>`}
+      <button class="btn ghost block" data-close style="margin-top:12px">${F.T('إغلاق')}</button>`);
+  }
+
   /* ───────── SETTINGS ───────── */
   async function loadSettings(force) {
     try { await ensureList(force === true); if (state.tab === 'settings') renderSettings(); } catch (e) { fail(e); }
@@ -1321,6 +1367,15 @@
           <div class="sec-row"><div><div class="bold">الرمز الاحتياطي ${s.has_recovery_code ? '<span class="pill ok">مفعّل</span>' : '<span class="pill mute">اختياري</span>'}</div>
             <div class="tiny muted">رمز تحفظه عندك، يعيد لك الدخول إذا لم يصلك الإيميل</div></div>
             <button class="btn sm ghost" id="newCode">${s.has_recovery_code ? 'رمز جديد' : 'إنشاء الرمز'}</button></div>
+          <div class="sec-row"><div><div class="bold">الأجهزة المسجّلة</div>
+            <div class="tiny muted">${s.company_email ? 'يصلك إيميل عند كل تسجيل دخول. ' : ''}راجع الأجهزة الداخلة إلى لوحة التحكم وأخرج أي جهاز</div></div>
+            <button class="btn sm ghost" id="devices">عرض</button></div>
+        </div>
+
+        <div class="card">
+          <div class="sec-row" style="border:0;padding:0"><div><h3 style="margin:0">مشاكل الموقع لدى الموظفين</h3>
+            <div class="tiny muted">عندما يفشل تحديد الموقع على جوال موظف، يظهر هنا السبب ونوع الجهاز</div></div>
+            <button class="btn sm ghost" id="geoLogs">عرض</button></div>
         </div>
 
         <div class="card">
@@ -1342,6 +1397,8 @@
     $('#logoutBtn').onclick = () => logout();
     $('#chgPwd').onclick = changePasswordSheet;
     $('#newCode').onclick = recoveryCodeSheet;
+    $('#devices').onclick = devicesSheet;
+    $('#geoLogs').onclick = geoLogsSheet;
     const tm = $('#testMail');
     if (tm) tm.onclick = async () => {
       F.busy(tm, true);

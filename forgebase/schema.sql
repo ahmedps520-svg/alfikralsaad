@@ -87,7 +87,10 @@ CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   kind TEXT NOT NULL CHECK (kind IN ('admin','employee')),
   employee_id TEXT,
-  expires_at TEXT NOT NULL
+  expires_at TEXT NOT NULL,
+  created_at TEXT,   -- when the sign-in happened
+  device TEXT,       -- user-agent of the device that signed in (shown to the admin)
+  ip TEXT
 );
 
 CREATE TABLE IF NOT EXISTS login_attempts (
@@ -111,3 +114,14 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_emp_idx ON documents (employee_id, created_at);
 CREATE INDEX IF NOT EXISTS documents_created_idx ON documents (created_at);
+
+-- Location problems reported by employees' phones (error code, browser/app, permission state),
+-- so HR can see why someone cannot check in. Max 30 per employee per day.
+CREATE TABLE IF NOT EXISTS client_logs (
+  id TEXT PRIMARY KEY,
+  employee_id TEXT,
+  at TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  code TEXT, message TEXT, device TEXT, platform TEXT, in_app INTEGER, permission TEXT
+);
+CREATE INDEX IF NOT EXISTS client_logs_at_idx ON client_logs (at);

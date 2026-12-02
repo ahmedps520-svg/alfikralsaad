@@ -29,10 +29,16 @@ public class MainActivity extends Activity {
 
     private static final int REQ_INIT = 101;
     private static final int REQ_FILE = 103;
+    private static final int REQ_GEO = 104;
+    private static final int REQ_CAM = 105;
 
     private WebView web;
     private SharedPreferences prefs;
     private ValueCallback<Uri[]> fileCallback;
+    // A page asked for location / camera before Android granted it: answer after the system dialog.
+    private String pendingGeoOrigin;
+    private GeolocationPermissions.Callback pendingGeoCallback;
+    private PermissionRequest pendingMediaRequest;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -150,6 +156,8 @@ public class MainActivity extends Activity {
                 .setNegativeButton(R.string.consent_decline, (d, w) -> {
                     prefs.edit().putBoolean(Config.KEY_CONSENT, false).putBoolean("consent_asked", true).apply();
                     LocationService.stop(this);
+                    // Live sharing declined, but check-in itself still needs location and the camera.
+                    requestInitialPermissions();
                 })
                 .show();
     }
@@ -172,6 +180,20 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
         if (code == REQ_INIT) maybeStartService();
+        if (code == REQ_INIT || code == REQ_GEO) {
+            if (pendingGeoCallback != null) {
+                boolean ok = granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION);
+                pendingGeoCallback.invoke(pendingGeoOrigin, ok, false);
+                pendingGeoCallback = null; pendingGeoOrigin = null;
+            }
+        }
+        if (code == REQ_INIT || code == REQ_CAM) {
+            if (pendingMediaRequest != null) {
+                if (granted(Manifest.permission.CAMERA)) pendingMediaRequest.grant(pendingMediaRequest.getResources());
+                else pendingMediaRequest.deny();
+                pendingMediaRequest = null;
+            }
+        }
     }
 
     /* ---------- Bridge used by the web app ---------- */
@@ -229,14 +251,24 @@ public class MainActivity extends Activity {
     private class Chrome extends WebChromeClient {
         @Override
         public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback cb) {
-            cb.invoke(origin, true, false);
+            if (granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION)) {
+                cb.invoke(origin, true, false);
+                return;
+            }
+            // The app itself doesn't have location yet: ask Android, then answer the page.
+            pendingGeoOrigin = origin;
+            pendingGeoCallback = cb;
+            if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_GEO);
         }
 
         @Override
         public void onPermissionRequest(final PermissionRequest request) {
             runOnUiThread(() -> {
-                // grant camera/mic to the site so the selfie and document scanner work
-                request.grant(request.getResources());
+                // grant the camera to the site so the selfie and document scanner work — asking Android first if needed
+                if (granted(Manifest.permission.CAMERA)) { request.grant(request.getResources()); return; }
+                pendingMediaRequest = request;
+                if (Build.VERSION.SDK_INT >= 23) requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM);
             });
         }
 

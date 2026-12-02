@@ -234,6 +234,20 @@ ${mailNote('لا حاجة لأي إجراء. يمكنك حذف هذه الرسا
   return { subject: `✓ رسالة تجريبية | ${company}`, text, html };
 }
 
+function loginAlertEmail(s, meta) {
+  const company = s.company_name || 'الفكر الصاعد';
+  const when = mailTime(s);
+  const dev = deviceLabel(meta && meta.ua);
+  const ip = (meta && meta.ip) || '—';
+  const text = `${company}\n\nتسجيل دخول جديد إلى لوحة التحكم\nالوقت: ${when}\nالجهاز: ${dev}\nعنوان IP: ${ip}\n\nإذا لم تكن أنت، غيّر كلمة المرور فوراً من الإعدادات (يسجّل ذلك الخروج من كل الأجهزة الأخرى).\n\nNew sign-in to the dashboard: ${when} · ${dev} · ${ip}. If this wasn't you, change the password now.`;
+  const bodyHtml = `${mailP('تم تسجيل الدخول إلى لوحة تحكم الحضور الآن:')}
+<div style="margin:4px 0 22px">${mailDetails([['الوقت', when], ['الجهاز', dev], ['عنوان IP', ip]])}</div>
+${mailNote('<b>لم تكن أنت؟</b> غيّر كلمة المرور فوراً من الإعدادات ← الأمان، فهذا يسجّل الخروج من جميع الأجهزة الأخرى. ويمكنك أيضاً مراجعة الأجهزة المسجّلة وإخراج أي جهاز.')}`;
+  const enHtml = `<b style="color:${MAIL_C.ink}">New sign-in to the dashboard</b><br>${escHtml(when)} · ${escHtml(dev)} · ${escHtml(ip)}<br>If this wasn't you, change the password in Settings → Security right away.`;
+  return { subject: `تسجيل دخول جديد إلى لوحة التحكم | ${company}`, text,
+    html: mailLayout(s, { title: 'تسجيل دخول جديد', preheader: `${dev} — ${when}`, badge: 'تنبيه أمني', bodyHtml, enHtml }) };
+}
+
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newRecoveryCode() {
   const b = crypto.getRandomValues(new Uint8Array(12));
@@ -364,11 +378,23 @@ async function checkRate(db, ident, max, windowMs) {
 const recordFail = (db, ident) => db.insert('login_attempts', { ident, at: nowIso() });
 const clearFails = (db, ident) => db.remove('login_attempts', `ident=eq.${q(ident)}`);
 
-async function newSession(db, kind, employeeId, ttlMs) {
+async function newSession(db, kind, employeeId, ttlMs, meta) {
   const token = newToken();
   await db.remove('sessions', `expires_at=lt.${q(nowIso())}`);
-  await db.insert('sessions', { token_hash: await sha256(token), kind, employee_id: employeeId, expires_at: addMs(ttlMs) });
+  await db.insert('sessions', {
+    token_hash: await sha256(token), kind, employee_id: employeeId, expires_at: addMs(ttlMs),
+    created_at: nowIso(), device: meta ? str(meta.ua, 300) : null, ip: meta ? str(meta.ip, 60) : null,
+  });
   return token;
+}
+// "iPhone · Safari", "Android · Chrome", "Windows · Edge" … from a user-agent string.
+function deviceLabel(ua) {
+  ua = String(ua || '');
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android'
+    : /Windows/.test(ua) ? 'Windows' : /Macintosh|Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'جهاز غير معروف';
+  const br = /EdgA?\//.test(ua) ? 'Edge' : /SamsungBrowser/.test(ua) ? 'Samsung Internet' : /CriOS|Chrome\//.test(ua) ? 'Chrome'
+    : /FxiOS|Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : /; wv\)|WebView/.test(ua) ? 'App' : '';
+  return br ? `${os} · ${br}` : os;
 }
 async function session(db, token, kind) {
   if (!token || typeof token !== 'string' || token.length > 100) throw new Fail('unauthorized', 401);
@@ -478,7 +504,7 @@ const actions = {
       throw new Fail('invalid_login', 401);
     }
     await clearFails(db, ident);
-    return { token: await newSession(db, 'employee', e.id, 60 * 86400e3) };
+    return { token: await newSession(db, 'employee', e.id, 60 * 86400e3, a.__meta) };
   },
 
   async emp_logout(db, a) {
@@ -673,6 +699,52 @@ const actions = {
     return { server_now: nowIso(), today, timezone: s.timezone, weekend: isWeekend, rows };
   },
 
+  // The employee app reports location problems (error code, browser, app or web) so HR can see
+  // the real cause when someone can't check in. Max 30 reports per employee per day.
+  async emp_client_log(db, a) {
+    const e = await requireEmployee(db, a.p_token);
+    const since = new Date(Date.now() - 86400e3).toISOString();
+    const recent = await db.select('client_logs', `employee_id=eq.${q(e.id)}&at=gte.${q(since)}&select=id&limit=31`);
+    if (recent.length >= 30) return { ok: true };
+    await db.insert('client_logs', {
+      id: uuid(), employee_id: e.id, at: nowIso(), kind: str(a.p_kind, 40) || 'location',
+      code: str(a.p_code, 20), message: str(a.p_message, 200), device: str(a.__meta && a.__meta.ua, 300),
+      platform: str(a.p_platform, 40), in_app: a.p_in_app ? 1 : 0, permission: str(a.p_permission, 20),
+    });
+    return { ok: true };
+  },
+
+  // Settings → security: devices signed in to the dashboard.
+  async admin_sessions(db, a) {
+    await requireAdmin(db, a.p_token);
+    const mine = await sha256(String(a.p_token));
+    const rows = await db.select('sessions', `kind=eq.admin&expires_at=gt.${q(nowIso())}&select=token_hash,created_at,device,ip,expires_at&order=expires_at.desc`);
+    return { items: rows.map((r) => ({
+      id: r.token_hash.slice(0, 16), current: r.token_hash === mine,
+      created_at: r.created_at || addMs(-7 * 86400e3 + (Date.parse(r.expires_at) - Date.now())), // older sessions: start ≈ expiry − 7 days
+      device: r.device ? deviceLabel(r.device) : null, ip: r.ip || null, expires_at: r.expires_at,
+    })) };
+  },
+  async admin_end_session(db, a) {
+    await requireAdmin(db, a.p_token);
+    const mine = await sha256(String(a.p_token));
+    const rows = await db.select('sessions', `kind=eq.admin&select=token_hash`);
+    const targets = rows.filter((r) => r.token_hash !== mine && (a.p_all ? true : r.token_hash.slice(0, 16) === String(a.p_id || '')));
+    await Promise.all(targets.map((r) => db.remove('sessions', `token_hash=eq.${q(r.token_hash)}`)));
+    return { ok: true, ended: targets.length };
+  },
+  // Settings → location problems reported by employees' phones.
+  async admin_client_logs(db, a) {
+    await requireAdmin(db, a.p_token);
+    const [rows, emps] = await Promise.all([
+      db.select('client_logs', 'select=*&order=at.desc&limit=100'),
+      db.select('employees', 'select=id,name,phone'),
+    ]);
+    const by = {}; emps.forEach((e) => { by[e.id] = e; });
+    return { items: rows.map((r) => ({ ...r, name: (by[r.employee_id] || {}).name || null, phone: (by[r.employee_id] || {}).phone || null,
+      device_label: deviceLabel(r.device) })) };
+  },
+
   // Safety papers: the app photographs the pages and builds one PDF on the phone; this stores it.
   async emp_upload_doc(db, a) {
     const e = await requireEmployee(db, a.p_token);
@@ -706,7 +778,13 @@ const actions = {
       throw new Fail('invalid_login', 401);
     }
     await clearFails(db, 'admin');
-    return { token: await newSession(db, 'admin', null, 7 * 86400e3) };
+    const token = await newSession(db, 'admin', null, 7 * 86400e3, a.__meta);
+    // Tell the company email about every dashboard sign-in (never blocks the login).
+    if (s.company_email) {
+      try { await sendEmail(db.env, { to: s.company_email, fromName: s.company_name, ...loginAlertEmail(s, a.__meta) }); }
+      catch (e) { console.error('login alert failed', e && e.message); }
+    }
+    return { token };
   },
 
   // Forgot password: username + the one-time recovery code (created in Settings) sets a new
@@ -1079,6 +1157,10 @@ export default async function handler(req, ctx) {
   if (!fn || !Object.prototype.hasOwnProperty.call(actions, String(body.action).replace(/^alfikr_/, ''))) {
     return Response.json({ message: 'unknown_action' }, { status: 400 });
   }
+  body.__meta = {
+    ua: req.headers.get('user-agent') || '',
+    ip: (req.headers.get('cf-connecting-ip') || req.headers.get('x-real-ip') || (req.headers.get('x-forwarded-for') || '').split(',')[0] || '').trim(),
+  };
   try {
     return Response.json(await fn(makeDb(ctx), body));
   } catch (err) {
