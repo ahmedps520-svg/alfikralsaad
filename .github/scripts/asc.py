@@ -439,7 +439,7 @@ def set_screenshots(loc_id, lang):
 
 def set_version(app_id, vid):
     patch_adaptive(f"/appStoreVersions/{vid}", "appStoreVersions", vid,
-                   {"copyright": "2026 Alfikr Alsaad Contracting", "releaseType": "MANUAL"}, "version")
+                   {"copyright": "2026 Alfikr Alsaad Contracting", "releaseType": "AFTER_APPROVAL"}, "version")
     have = {x["attributes"]["locale"]: x["id"] for x in
             call("GET", f"/appStoreVersions/{vid}/appStoreVersionLocalizations?limit=50")["data"]}
     for loc, t in LISTING.items():
@@ -460,8 +460,7 @@ def set_version(app_id, vid):
     call("PATCH", f"/appStoreVersions/{vid}/relationships/build", {"data": {"type": "builds", "id": builds[0]["id"]}})
     log(f"Build {builds[0]['version']} attached")
     demo_id, demo_pin = os.environ.get("REVIEW_DEMO_ID", "").strip(), os.environ.get("REVIEW_DEMO_PIN", "").strip()
-    attrs = dict(CONTACT, notes=REVIEW_NOTES + "\nDISTRIBUTION: we will request Unlisted App Distribution — this app is only "
-                 "for the company's own employees.", demoAccountRequired=bool(demo_id and demo_pin))
+    attrs = dict(CONTACT, notes=REVIEW_NOTES, demoAccountRequired=bool(demo_id and demo_pin))
     if demo_id and demo_pin:
         attrs.update(demoAccountName=demo_id, demoAccountPassword=demo_pin)
     r = raw("GET", f"/appStoreVersions/{vid}/appStoreReviewDetail")
@@ -506,7 +505,7 @@ def submit(app_id, vid):
             log(f"   - {e.get('title')}: {e.get('detail')}")
         log("If it mentions App Privacy / data usage: fill in App Store Connect → App Privacy, then run this workflow again.")
         return False
-    log("SUBMITTED for App Store review (release is manual, so it waits for the unlisted request).")
+    log("SUBMITTED for App Store review — it goes live automatically once Apple approves it.")
     return True
 
 
@@ -543,8 +542,28 @@ def release():
          "relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": v["id"]}}}}}, ok=(201,))
     log(f"Released. App Store link: https://apps.apple.com/app/id{app_id}")
 
+
+def make_public():
+    """Version already submitted: release automatically after approval, and no 'unlisted' note for the reviewer."""
+    app_id = find_app() or fail("App record not found.")
+    vs = call("GET", f"/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=5")["data"]
+    v = vs[0]
+    st = v["attributes"].get("appVersionState") or v["attributes"].get("appStoreState")
+    log(f"Version {v['attributes'].get('versionString')}: {st}, release type {v['attributes'].get('releaseType')}")
+    r = raw("PATCH", f"/appStoreVersions/{v['id']}", {"data": {"type": "appStoreVersions", "id": v["id"],
+            "attributes": {"releaseType": "AFTER_APPROVAL"}}})
+    log("Release type → automatic after approval" if r.status_code == 200 else
+        f"Release type can't change while in review ({r.status_code}) — run action=release after approval")
+    rd = raw("GET", f"/appStoreVersions/{v['id']}/appStoreReviewDetail")
+    if rd.status_code == 200 and rd.json().get("data"):
+        rid = rd.json()["data"]["id"]
+        r = raw("PATCH", f"/appStoreReviewDetails/{rid}", {"data": {"type": "appStoreReviewDetails", "id": rid,
+                "attributes": {"notes": REVIEW_NOTES}}})
+        log("Review notes updated (no unlisted request)" if r.status_code == 200 else
+            f"Review notes can't change while in review ({r.status_code})")
+
 if __name__ == "__main__":
-    cmds = ("prepare", "distribute", "status", "appstore", "release")
+    cmds = ("prepare", "distribute", "status", "appstore", "release", "public")
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         fail("usage: asc.py prepare | distribute BUILD | status | appstore | release")
     if sys.argv[1] == "prepare":
@@ -555,5 +574,7 @@ if __name__ == "__main__":
         appstore()
     elif sys.argv[1] == "release":
         release()
+    elif sys.argv[1] == "public":
+        make_public()
     else:
         distribute(sys.argv[2])
