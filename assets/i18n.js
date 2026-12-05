@@ -145,6 +145,13 @@
     '«رفض الإذن» يُحل من إعدادات الهاتف. «غير متاح» أو «انتهت المهلة»: خدمة الموقع مغلقة أو الإشارة ضعيفة داخل المبنى.': '“Permission refused” is fixed in the phone’s settings. “Unavailable” or “Timed out”: location is off or the signal is weak indoors.',
     'لا توجد مشاكل مسجّلة': 'No problems reported',
 
+    // monthly totals (Excel)
+    'الإجمالي الشهري': 'Monthly totals',
+    'الشهر': 'Month',
+    'ساعات التأخير (س:د)': 'Late hours (h:mm)',
+    'ساعات التأخير (عشري)': 'Late hours (decimal)',
+    'أيام الغياب: أيام العمل التي لم يسجّل فيها الموظف أي بصمة (لا يُحسب اليوم الحالي غياباً قبل انتهائه).': 'Absent days: work days with no print at all (today is not counted as absent until it is over).',
+
     // live map
     'المتابعة': 'Live',
     'المتابعة المباشرة': 'Live tracking',

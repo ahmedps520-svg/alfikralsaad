@@ -88,6 +88,59 @@
       };
     });
   }
+  // Per-employee totals for [from, to]: work days, present, absent, late days/minutes, worked, overtime.
+  // Weekends come from Settings; an employee isn't counted absent before the day they were added,
+  // and today isn't counted absent until the day is over.
+  function summarize(people, groups, from, to) {
+    const s = A.state, today = F.todayISO(s.tz);
+    const grace = Number(s.list.settings.grace_minutes) || 0;
+    const weekend = new Set(s.list.settings.weekend_days || []);
+    const byEmp = new Map();
+    groups.forEach((g) => {
+      if (g.work_date < from || g.work_date > to) return;
+      if (!byEmp.has(g.employee_id)) byEmp.set(g.employee_id, new Map());
+      byEmp.get(g.employee_id).set(g.work_date, g);
+    });
+    return people.map((e) => {
+      const days = byEmp.get(e.id) || new Map();
+      const sched = shiftMinutes(e);
+      const joined = e.created_at ? localDate(e.created_at) : from;
+      const t = { e, workDays: 0, present: 0, absent: 0, lateDays: 0, lateMins: 0, worked: 0, overtime: 0, missing: 0 };
+      for (let d = from; d <= to; d = F.addDays(d, 1)) {
+        const off = weekend.has(new Date(d + 'T12:00:00Z').getUTCDay());
+        const g = days.get(d);
+        if (!g) {
+          if (!off && d >= joined && d < today) { t.workDays++; t.absent++; }
+          continue;
+        }
+        if (!off) t.workDays++;
+        t.present++;
+        const firstIn = g.punches.find((p) => p.type === 'in');
+        if (firstIn && !off && e.shift_start) { const l = lateMinutes(firstIn.at, e.shift_start, grace); if (l) { t.lateDays++; t.lateMins += l; } }
+        const mins = g.pairs.reduce((sum, pair) => sum + pairMinutes(pair, today), 0);
+        t.worked += mins;
+        t.overtime += off ? mins : Math.max(0, mins - sched);
+        if (d < today && g.pairs.some((pair) => pair.in && !pair.out)) t.missing++;
+      }
+      return t;
+    });
+  }
+  // Who the summary covers: the chosen employee, or everyone matching the prints-page search,
+  // or every active employee (plus anyone inactive who has prints in the period).
+  function summaryPeople(groups) {
+    const s = A.state;
+    const withPrints = new Set(groups.map((g) => g.employee_id));
+    const q = (s.recQ || '').trim().toLowerCase(), qd = A.toDigits(q);
+    return s.list.employees.filter((e) => {
+      if (s.recEmp) return e.id === s.recEmp;
+      if (q) return withPrints.has(e.id) || String(e.name || '').toLowerCase().includes(q) ||
+        (qd.length >= 3 && [e.national_id, e.phone].some((x) => A.toDigits(x).includes(qd)));
+      return e.active || withPrints.has(e.id);
+    }).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
+  }
+  const monthLabel = (ym) => new Date(ym + '-15T12:00:00Z').toLocaleDateString(F.LOCALE, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const monthEnd = (ym) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); };
+
   const printsText = (g) => g.punches.map((p) => `${T(p.type === 'in' ? 'حضور' : 'انصراف')} ${clock(p.at)}`).join(' · ');
   const rowNotes = (r) => [r.missingOut ? 'نسي الانصراف' : '', r.weak ? 'GPS ضعيف' : ''].filter(Boolean);
 
@@ -111,7 +164,24 @@
         return [p.work_date, weekday(p.work_date), clock(p.at), p.name, e.national_id || p.national_id || '', e.phone || p.phone || '', e.department || '',
           T(p.type === 'in' ? 'حضور' : 'انصراف'), sitePlace(p), p.lat != null ? Number(p.lat) : '', p.lng != null ? Number(p.lng) : '', p.accuracy != null ? Number(p.accuracy) : ''];
       });
+      // Monthly totals per employee (one row per employee per month in the chosen period).
+      const groups = dayGroups(punches);
+      const from = s.recFrom || punches[0].work_date.slice(0, 8) + '01'; // whole months when no start date is chosen
+      const to = s.recTo && s.recTo < today ? s.recTo : today;
+      const people = summaryPeople(groups);
+      const monthly = [];
+      for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = F.addDays(monthEnd(ym), 1).slice(0, 7)) {
+        const mFrom = ym + '-01' < from ? from : ym + '-01';
+        const mTo = monthEnd(ym) > to ? to : monthEnd(ym);
+        summarize(people, groups, mFrom, mTo).forEach((t) => monthly.push([
+          monthLabel(ym), t.e.code || '', t.e.name, t.e.national_id || '', t.e.department || '', `${t.e.shift_start} - ${t.e.shift_end}`,
+          t.workDays, t.present, t.absent, t.lateDays, hhmm(t.lateMins), decimalHours(t.lateMins), hhmm(t.worked), mFrom, mTo,
+        ]));
+      }
       X.download(`attendance_${s.recFrom || 'all'}_${s.recTo || today}.xlsx`, [
+        { name: T('الإجمالي الشهري'), rtl: rtl(), rows: monthly, widths: [16, 12, 28, 16, 16, 15, 11, 11, 11, 12, 14, 14, 14, 12, 12],
+          headers: ['الشهر', 'الرقم الوظيفي', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام', 'أيام العمل', 'أيام الحضور', 'أيام الغياب',
+            'أيام التأخير', 'ساعات التأخير (س:د)', 'ساعات التأخير (عشري)', 'ساعات العمل (س:د)', 'من', 'إلى'].map(T) },
         { name: T('الحضور والانصراف'), rtl: rtl(), rows: daily, widths: [12, 11, 26, 15, 14, 16, 46, 10, 26, 10, 26, 12, 11, 10, 22],
           headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'البصمات', 'أول حضور', 'موقع الحضور', 'آخر انصراف', 'موقع الانصراف', 'مدة العمل (س:د)', 'دقائق التأخير', 'عدد البصمات', 'ملاحظات'].map(T) },
         { name: T('كل البصمات'), rtl: rtl(), rows: raw,
@@ -132,39 +202,14 @@
       const to = s.recTo && s.recTo < today ? s.recTo : today;
       if (from > to) return F.toast('لا توجد بصمات في هذه الفترة', 'bad');
       const punches = await allPunches(from, to, s.recEmp);
-      const grace = Number(s.list.settings.grace_minutes) || 0;
-      const weekend = new Set(s.list.settings.weekend_days || []);
-      const byEmp = new Map();
-      dayGroups(punches).forEach((g) => {
-        if (!byEmp.has(g.employee_id)) byEmp.set(g.employee_id, new Map());
-        byEmp.get(g.employee_id).set(g.work_date, g);
-      });
-      const people = s.list.employees.filter((e) => (s.recEmp ? e.id === s.recEmp : e.active || byEmp.has(e.id)));
-      const rows = people.map((e) => {
-        const days = byEmp.get(e.id) || new Map();
-        const sched = shiftMinutes(e);
-        // an employee is not counted absent before the day they were added
-        const joined = e.created_at ? localDate(e.created_at) : from;
-        let workDays = 0, present = 0, absent = 0, lateDays = 0, lateMins = 0, worked = 0, overtime = 0, missing = 0;
-        for (let d = from; d <= to; d = F.addDays(d, 1)) {
-          const off = weekend.has(new Date(d + 'T12:00:00Z').getUTCDay());
-          const g = days.get(d);
-          if (!off && (d >= joined || g)) workDays++;
-          if (!g) { if (!off && d >= joined) absent++; continue; }
-          present++;
-          const firstIn = g.punches.find((p) => p.type === 'in');
-          if (firstIn && !off) { const l = lateMinutes(firstIn.at, e.shift_start, grace); if (l) { lateDays++; lateMins += l; } }
-          const mins = g.pairs.reduce((sum, pair) => sum + pairMinutes(pair, today), 0);
-          worked += mins;
-          overtime += off ? mins : Math.max(0, mins - sched);
-          if (d < today && g.pairs.some((pair) => pair.in && !pair.out)) missing++;
-        }
-        return [e.code || '', e.name, e.national_id || '', e.phone || '', e.job_title || '', e.department || '', `${e.shift_start} - ${e.shift_end}`,
-          from, to, workDays, present, absent, lateDays, lateMins, hhmm(worked), decimalHours(worked), hhmm(overtime), decimalHours(overtime), missing];
-      });
+      const groups = dayGroups(punches);
+      const rows = summarize(summaryPeople(groups), groups, from, to).map((t) => [
+        t.e.code || '', t.e.name, t.e.national_id || '', t.e.phone || '', t.e.job_title || '', t.e.department || '', `${t.e.shift_start} - ${t.e.shift_end}`,
+        from, to, t.workDays, t.present, t.absent, t.lateDays, t.lateMins, hhmm(t.lateMins), decimalHours(t.lateMins),
+        hhmm(t.worked), decimalHours(t.worked), hhmm(t.overtime), decimalHours(t.overtime), t.missing]);
       const notes = [
         'أيام العمل: أيام الفترة بدون أيام العطلة الأسبوعية المحددة في الإعدادات، ومن تاريخ إضافة الموظف.',
-        'أيام الغياب: أيام العمل التي لم يسجّل فيها الموظف أي بصمة.',
+        'أيام الغياب: أيام العمل التي لم يسجّل فيها الموظف أي بصمة (لا يُحسب اليوم الحالي غياباً قبل انتهائه).',
         'التأخير: يُحسب من أول حضور في اليوم مقارنةً ببداية دوام الموظف الحالية، إذا تجاوز مهلة التأخير.',
         'ساعات العمل: مجموع الفترات بين كل حضور والانصراف الذي يليه. الحضور بلا انصراف في يوم سابق لا تُحسب مدته ويُعدّ «نسيان انصراف».',
         'الساعات الإضافية: ما زاد على مدة الدوام اليومية، وكل ساعات العمل في أيام العطلة.',
@@ -172,7 +217,7 @@
       X.download(`payroll_${from}_${to}.xlsx`, [
         { name: T('ملخص الرواتب'), rtl: rtl(), rows,
           headers: ['الرقم الوظيفي', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'المسمى الوظيفي', 'القسم', 'الدوام', 'من', 'إلى', 'أيام العمل', 'أيام الحضور', 'أيام الغياب',
-            'أيام التأخير', 'دقائق التأخير', 'ساعات العمل (س:د)', 'ساعات العمل (عشري)', 'الساعات الإضافية (س:د)', 'الساعات الإضافية (عشري)', 'نسيان الانصراف'].map(T) },
+            'أيام التأخير', 'دقائق التأخير', 'ساعات التأخير (س:د)', 'ساعات التأخير (عشري)', 'ساعات العمل (س:د)', 'ساعات العمل (عشري)', 'الساعات الإضافية (س:د)', 'الساعات الإضافية (عشري)', 'نسيان الانصراف'].map(T) },
         { name: T('طريقة الحساب'), rtl: rtl(), headers: [T('طريقة الحساب')], rows: notes.map((n) => [T(n)]), widths: [120] },
       ]);
       F.toast('تم تصدير الملف', 'ok');
