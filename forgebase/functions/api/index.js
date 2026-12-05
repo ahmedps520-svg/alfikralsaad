@@ -248,6 +248,40 @@ ${mailNote('<b>لم تكن أنت؟</b> غيّر كلمة المرور فورا�
     html: mailLayout(s, { title: 'تسجيل دخول جديد', preheader: `${dev} — ${when}`, badge: 'تنبيه أمني', bodyHtml, enHtml }) };
 }
 
+/* ── SMS via Taqnyat (https://api.taqnyat.sa) ──
+   The admin pastes the Taqnyat bearer token in Settings; it is stored AES-GCM encrypted (PIN_KEY). */
+const TAQNYAT = 'https://api.taqnyat.sa';
+async function taqnyat(db, s, method, path, body) {
+  const token = await decryptPin(db, s.sms_token_enc);
+  if (!token) throw new Fail('sms_not_configured');
+  const res = await fetch(TAQNYAT + path, {
+    method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const d = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, d };
+}
+// 05xxxxxxxx / 5xxxxxxxx / +9665… / 009665… → 9665xxxxxxxx (Taqnyat wants international digits, no + or 00)
+function intlPhone(phone) {
+  let d = digits(phone);
+  if (d.startsWith('00')) d = d.slice(2);
+  if (/^05\d{8}$/.test(d)) return '966' + d.slice(1);
+  if (/^5\d{8}$/.test(d)) return '966' + d;
+  return d.length >= 11 && d.length <= 15 ? d : null;
+}
+// The reminder text, exactly as HR asked for it.
+function reminderText(s, e, date) {
+  const day = new Intl.DateTimeFormat('ar-u-ca-gregory-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(date + 'T12:00:00Z'));
+  return `السلام عليكم ${e.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${day})، فدوامك يبدأ الساعة ${e.shift_start}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${s.company_name || 'الفكر الصاعد'}`;
+}
+async function sendSms(db, s, phone, body) {
+  const r = await taqnyat(db, s, 'POST', '/v1/messages', { recipients: [Number(phone)], body, sender: s.sms_sender });
+  if (r.ok && Number(r.d.totalCount || 0) > 0) return { ok: true, messageId: String(r.d.messageId || ''), cost: String(r.d.cost || '') };
+  const msg = r.status === 401 ? 'wrong_token' : (r.d && r.d.message) || (r.ok ? 'rejected' : `http_${r.status}`);
+  return { ok: false, error: String(msg).slice(0, 200) };
+}
+
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newRecoveryCode() {
   const b = crypto.getRandomValues(new Uint8Array(12));
@@ -714,6 +748,93 @@ const actions = {
     return { ok: true };
   },
 
+  // Settings → SMS: save the Taqnyat token (write-only) and sender name.
+  async admin_save_sms(db, a) {
+    await requireAdmin(db, a.p_token);
+    const patch = {};
+    if (a.p_clear) { patch.sms_token_enc = null; }
+    else if (str(a.p_sms_token, 400)) {
+      if (!db.env.PIN_KEY) throw new Fail('server_error', 500);
+      patch.sms_token_enc = await encryptPin(db, str(a.p_sms_token, 400));
+    }
+    if (a.p_sender !== undefined) patch.sms_sender = str(a.p_sender, 40) || null;
+    if (Object.keys(patch).length) { await db.update('settings', 'id=eq.1', patch); settingsCache = null; }
+    const s = await settings(db, true);
+    return { ok: true, sms_configured: !!s.sms_token_enc, sms_sender: s.sms_sender || '' };
+  },
+  // Settings → SMS: balance + the sender names on the Taqnyat account.
+  async admin_sms_status(db, a) {
+    await requireAdmin(db, a.p_token);
+    const s = await settings(db, true);
+    const [bal, snd] = await Promise.all([taqnyat(db, s, 'GET', '/account/balance'), taqnyat(db, s, 'GET', '/v1/messages/senders')]);
+    if (bal.status === 401 || snd.status === 401) throw new Fail('sms_wrong_token');
+    return {
+      balance: bal.ok ? { amount: bal.d.balance, currency: bal.d.currency, status: bal.d.accountStatus, expires: bal.d.accountExpiryDate } : null,
+      senders: snd.ok && Array.isArray(snd.d.senders) ? snd.d.senders.map((x) => ({ name: x.senderName, status: x.status, destination: x.destination })) : [],
+      sender: s.sms_sender || '',
+    };
+  },
+  async admin_sms_test(db, a) {
+    await requireAdmin(db, a.p_token);
+    await checkRate(db, 'sms_test', 5, 15 * 60e3);
+    await recordFail(db, 'sms_test');
+    const s = await settings(db, true);
+    if (!s.sms_sender) throw new Fail('sms_no_sender');
+    const phone = intlPhone(a.p_phone);
+    if (!phone) throw new Fail('bad_phone');
+    const r = await sendSms(db, s, phone, `رسالة تجريبية من نظام الحضور — ${s.company_name || 'الفكر الصاعد'}. وصولها يعني أن الرسائل النصية تعمل.`);
+    if (!r.ok) throw new Fail(r.error === 'wrong_token' ? 'sms_wrong_token' : 'sms_failed:' + r.error, 502);
+    return { ok: true, cost: r.cost };
+  },
+  // Today screen: SMS check-in reminders. Skips anyone who already checked in today, has no mobile,
+  // or was already reminded today (unless p_force) — so a double tap never costs twice.
+  async admin_send_reminders(db, a) {
+    await requireAdmin(db, a.p_token);
+    const s = await settings(db, true);
+    if (!s.sms_token_enc) throw new Fail('sms_not_configured');
+    if (!s.sms_sender) throw new Fail('sms_no_sender');
+    const ids = (Array.isArray(a.p_employee_ids) ? a.p_employee_ids : []).map((x) => str(x, 64)).filter(Boolean).slice(0, 300);
+    if (!ids.length) throw new Fail('missing_fields');
+    const today = localParts(s.timezone).date;
+    const inList = `(${ids.map((x) => `"${x.replace(/["\\,()]/g, '')}"`).join(',')})`;
+    const [emps, att, logs] = await Promise.all([
+      db.select('employees', `id=in.${inList}&select=id,name,phone,shift_start,active`),
+      db.select('attendance', `work_date=eq.${today}&employee_id=in.${inList}&select=employee_id,check_in`),
+      db.select('sms_log', `work_date=eq.${today}&kind=eq.reminder&status=eq.sent&employee_id=in.${inList}&select=employee_id`),
+    ]);
+    const checkedIn = new Set(att.filter((r) => r.check_in).map((r) => r.employee_id));
+    const reminded = new Set(logs.map((r) => r.employee_id));
+    const out = { sent: [], skipped: [], failed: [] };
+    const queue = [];
+    for (const e of emps) {
+      if (!Number(e.active)) { out.skipped.push({ id: e.id, name: e.name, reason: 'inactive' }); continue; }
+      if (checkedIn.has(e.id)) { out.skipped.push({ id: e.id, name: e.name, reason: 'checked_in' }); continue; }
+      if (reminded.has(e.id) && !a.p_force) { out.skipped.push({ id: e.id, name: e.name, reason: 'already_reminded' }); continue; }
+      const phone = intlPhone(e.phone);
+      if (!phone) { out.skipped.push({ id: e.id, name: e.name, reason: 'no_phone' }); continue; }
+      queue.push({ e, phone });
+    }
+    // a few at a time
+    for (let i = 0; i < queue.length; i += 5) {
+      await Promise.all(queue.slice(i, i + 5).map(async ({ e, phone }) => {
+        const r = await sendSms(db, s, phone, reminderText(s, e, today));
+        await db.insert('sms_log', { id: uuid(), employee_id: e.id, phone, work_date: today, at: nowIso(), kind: 'reminder',
+          status: r.ok ? 'sent' : 'failed', message_id: r.messageId || null, cost: r.cost || null, error: r.ok ? null : r.error });
+        (r.ok ? out.sent : out.failed).push({ id: e.id, name: e.name, error: r.error, cost: r.cost });
+      }));
+      if (out.failed.some((f) => f.error === 'wrong_token')) break; // no point continuing with a bad token
+    }
+    return out;
+  },
+  // Today screen: who was already reminded today (to show a ✓ next to their name).
+  async admin_reminded_today(db, a) {
+    await requireAdmin(db, a.p_token);
+    const s = await settings(db);
+    const today = localParts(s.timezone).date;
+    const logs = await db.select('sms_log', `work_date=eq.${today}&kind=eq.reminder&status=eq.sent&select=employee_id,at`);
+    return { today, items: logs };
+  },
+
   // Settings → security: devices signed in to the dashboard.
   async admin_sessions(db, a) {
     await requireAdmin(db, a.p_token);
@@ -921,6 +1042,7 @@ const actions = {
         company_email: s.company_email || '', company_phone: s.company_phone || '', gm_phone: s.gm_phone || '',
         admin_username: s.admin_username, has_recovery_code: !!s.recovery_hash,
         weekend_days: String(s.weekend_days == null ? '5' : s.weekend_days).split(',').filter((x) => x !== '').map(Number),
+        sms_configured: !!s.sms_token_enc, sms_sender: s.sms_sender || '',
       },
     };
   },

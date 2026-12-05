@@ -125,3 +125,13 @@ CREATE TABLE IF NOT EXISTS client_logs (
   code TEXT, message TEXT, device TEXT, platform TEXT, in_app INTEGER, permission TEXT
 );
 CREATE INDEX IF NOT EXISTS client_logs_at_idx ON client_logs (at);
+
+-- SMS via Taqnyat: settings.sms_token_enc (AES-GCM with PIN_KEY, write-only from the dashboard)
+-- and settings.sms_sender. Every reminder sent is logged (one per employee per day unless forced).
+-- ALTER TABLE settings ADD COLUMN sms_token_enc TEXT;  ALTER TABLE settings ADD COLUMN sms_sender TEXT;
+CREATE TABLE IF NOT EXISTS sms_log (
+  id TEXT PRIMARY KEY,
+  employee_id TEXT, phone TEXT, work_date TEXT, at TEXT NOT NULL,
+  kind TEXT NOT NULL, status TEXT NOT NULL, message_id TEXT, cost TEXT, error TEXT
+);
+CREATE INDEX IF NOT EXISTS sms_log_emp_date_idx ON sms_log (employee_id, work_date);

@@ -257,6 +257,13 @@
     try {
       const o = await call('alfikr_admin_overview', { p_date: state.date });
       state.overview = o; state.tz = o.timezone; state.company = o.company;
+      try {
+        await ensureList();
+        if (state.list.settings.sms_configured && (!state.date || state.date === o.today)) {
+          const rt = await call('alfikr_admin_reminded_today');
+          state.reminded = new Set(rt.items.map((x) => x.employee_id));
+        }
+      } catch (e) { /* reminders are optional */ }
       if (!state.date) state.date = o.today;
       if (state.tab !== 'today') return; // the admin moved to another tab while this loaded
       renderToday();
@@ -325,11 +332,14 @@
       const b = bucket(r);
       const pill = b === 'out' ? `${F.statusPill(r.status)}` : F.statusPill(b === 'absent' ? 'absent' : r.status);
       const wa = b === 'absent' && isToday ? reminderLink(r) : '';
+      const smsOn = b === 'absent' && isToday && smsReady() && r.phone;
+      const done = smsOn && state.reminded && state.reminded.has(r.id);
       return `<div class="item tap" data-id="${r.id}" style="animation-delay:${Math.min(i, 14) * 30}ms">
         ${avatar(r)}
         <div class="meta"><div class="t">${F.esc(r.name)}</div>
           <div class="s">${r.in_site ? '📍 ' + F.esc(r.in_site) : F.esc(r.department || r.national_id || r.phone || '')}</div></div>
         <div class="times">${r.check_in ? `حضور <b class="num">${F.fmtTime(r.check_in, tz)}</b><br>انصراف <b class="num">${r.last_in ? '—' : F.fmtTime(r.check_out, tz)}</b>` : `<span class="num">${r.shift_start}</span>`}</div>
+        ${smsOn ? `<button type="button" class="wa-btn sms-btn ${done ? 'done' : ''}" data-sms="${r.id}" data-stop aria-label="تذكير SMS" title="${done ? 'تم إرسال التذكير اليوم' : 'تذكير SMS'}">${done ? '✓' : 'SMS'}</button>` : ''}
         ${wa ? `<a class="wa-btn" href="${F.esc(wa)}" target="_blank" rel="noopener" data-stop aria-label="تذكير واتساب" title="تذكير واتساب">${F.ICONS.whatsapp}</a>` : ''}
         ${pill}
       </div>`;
@@ -365,7 +375,7 @@
       </div>
 
       <div class="section-title" id="todayList"><span>الموظفون <span class="tiny muted num">${filtered.length}</span></span>
-        <button class="chip" id="printToday">${F.ICONS.printer} طباعة الكشف</button></div>
+        <div class="row" style="gap:6px">${isToday && smsReady() ? `<button class="chip" id="smsAll">${F.ICONS.mail} تذكير SMS للغائبين</button>` : ''}<button class="chip" id="printToday">${F.ICONS.printer} طباعة الكشف</button></div></div>
       <div class="search"><input class="input" id="q" placeholder="ابحث بالاسم أو الهوية أو الجوال أو الموقع" value="${F.esc(state.q)}">${F.ICONS.search}</div>
       <div class="filters">
         <select class="input" id="fDept" aria-label="القسم">${deptOptions(rows, state.deptFilter)}</select>
@@ -406,6 +416,20 @@
     $('#printToday').onclick = () => A.reports.printDaily(filtered);
     liveSearch('q', (v) => { state.q = v; }, () => renderToday(true));
     document.querySelectorAll('[data-stop]').forEach((a) => a.onclick = (ev) => ev.stopPropagation());
+    document.querySelectorAll('[data-sms]').forEach((b) => b.onclick = (ev) => {
+      ev.stopPropagation();
+      const r = rows.find((x) => String(x.id) === b.dataset.sms);
+      if (r) smsReminderSheet([r]);
+    });
+    const smsAll = $('#smsAll');
+    if (smsAll) smsAll.onclick = () => {
+      // absent today, shift already started, has a mobile, not reminded yet
+      const nowMin = Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hour12: false, timeZone: tz }).format(new Date())) * 60 +
+        Number(new Intl.DateTimeFormat('en-GB', { minute: 'numeric', timeZone: tz }).format(new Date()));
+      const due = rows.filter((r) => bucket(r) === 'absent' && r.phone && hmMin(r.shift_start) <= nowMin && !(state.reminded && state.reminded.has(r.id)));
+      if (!due.length) return F.toast('لا يوجد غائبون بدأ دوامهم ولم يُذكَّروا اليوم', 'bad');
+      smsReminderSheet(due);
+    };
     document.querySelectorAll('.item[data-id]').forEach((it) => it.onclick = () => dayDetail(rows.find((r) => r.id === it.dataset.id)));
     const addBtn = $('#goAddEmp'); if (addBtn) addBtn.onclick = () => { go('employees'); setTimeout(() => employeeForm(), 300); };
   }
@@ -1333,6 +1357,88 @@
       <button class="btn ghost block" data-close style="margin-top:12px">${F.T('إغلاق')}</button>`);
   }
 
+  /* ───────── SMS reminders (Taqnyat) ───────── */
+  const smsReady = () => !!(state.list && state.list.settings.sms_configured && state.list.settings.sms_sender);
+  const hmMin = (hm) => { const [h, m] = String(hm || '0:0').split(':').map(Number); return (h || 0) * 60 + (m || 0); };
+  // The exact text the server sends (shown as a preview before sending).
+  function reminderPreview(r) {
+    const day = new Date((state.date || F.todayISO(state.tz)) + 'T12:00:00Z').toLocaleDateString('ar-u-ca-gregory-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    return `السلام عليكم ${r.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${day})، فدوامك يبدأ الساعة ${r.shift_start}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${state.company || 'الفكر الصاعد'}`;
+  }
+  function smsReminderSheet(people) {
+    const one = people.length === 1;
+    const again = one && state.reminded && state.reminded.has(people[0].id);
+    F.sheet(`<h3 style="margin-top:0">${one ? 'إرسال تذكير SMS' : `إرسال تذكير SMS إلى ${people.length} موظف`}</h3>
+      <p class="muted small" style="margin-top:-4px">${one ? F.esc(people[0].name) + ' · <span class="num">' + F.esc(people[0].phone || '') + '</span>' : 'الغائبون الذين بدأ دوامهم ولم يُذكَّروا اليوم'}</p>
+      ${again ? '<div class="notice warn" style="margin-bottom:10px">تم إرسال تذكير لهذا الموظف اليوم. الإرسال مرة أخرى يُحسب من رصيدك.</div>' : ''}
+      <div class="sms-preview">${F.esc(reminderPreview(people[0])).replace(/\n/g, '<br>')}</div>
+      ${one ? '' : `<div class="list" style="margin-top:10px;max-height:180px;overflow:auto">${people.map((r) => `<div class="item"><div class="meta"><div class="t">${F.esc(r.name)}</div><div class="s num">${F.esc(r.phone)} · ${F.esc(r.shift_start)}</div></div></div>`).join('')}</div>`}
+      <button class="btn block" id="smsGo" style="margin-top:14px">${F.ICONS.mail} إرسال</button>
+      <button class="btn ghost block" data-close style="margin-top:10px">إلغاء</button>`, (el, close) => {
+      $('#smsGo', el).onclick = async (ev) => {
+        const b = ev.currentTarget; F.busy(b, true);
+        try {
+          const r = await call('alfikr_admin_send_reminders', { p_employee_ids: people.map((x) => x.id), p_force: again });
+          state.reminded = state.reminded || new Set();
+          r.sent.forEach((x) => state.reminded.add(x.id));
+          close();
+          const parts = [`تم الإرسال: ${r.sent.length}`];
+          const why = { checked_in: 'سجّل حضوره', no_phone: 'بلا جوال', already_reminded: 'ذُكّر اليوم', inactive: 'موقوف' };
+          if (r.skipped.length) parts.push(`تم التخطي: ${r.skipped.length} (${Array.from(new Set(r.skipped.map((x) => why[x.reason] || x.reason))).join('، ')})`);
+          if (r.failed.length) parts.push(`فشل: ${r.failed.length} — ${F.esc(r.failed[0].error || '')}`);
+          F.toast(parts.join(' · '), r.failed.length ? 'bad' : 'ok');
+          renderToday(true);
+        } catch (e) { fail(e); F.busy(b, false); }
+      };
+    });
+  }
+  // Settings → SMS: Taqnyat API token (write-only), sender name, balance, test message.
+  async function smsSettingsSheet() {
+    const st = state.list.settings;
+    F.sheet(`<h3 style="margin-top:0">الرسائل النصية — تقنيات</h3>
+      <p class="muted small" style="margin-top:-4px">لإرسال تذكير الحضور برسالة SMS من حسابك في تقنيات.</p>
+      <div id="smsStatus" class="notice ${st.sms_configured ? 'info' : 'warn'}" style="margin-bottom:12px">${st.sms_configured ? 'جارٍ التحقق من الحساب…' : 'لم يُضف مفتاح تقنيات بعد'}</div>
+      <label class="field"><span>مفتاح API (Bearer Token)</span>
+        <input class="input ltr" id="smsTok" type="password" autocomplete="off" spellcheck="false" placeholder="${st.sms_configured ? '•••••• محفوظ — الصق مفتاحاً جديداً لتغييره' : 'من لوحة تقنيات: المطورون ← التطبيقات'}"></label>
+      <label class="field"><span>اسم المرسل</span>
+        <input class="input ltr" id="smsSender" list="smsSenders" value="${F.esc(st.sms_sender || '')}" placeholder="اسم المرسل المعتمد في تقنيات"><datalist id="smsSenders"></datalist></label>
+      <button class="btn block" id="smsSave">حفظ</button>
+      <div class="row" style="margin-top:12px;gap:8px"><input class="input ltr" id="smsTestNo" inputmode="tel" placeholder="05xxxxxxxx"><button class="btn ghost" id="smsTest" style="flex:none">رسالة تجريبية</button></div>
+      <p class="tiny muted" style="margin:12px 0 0">المفتاح يُحفظ مشفّراً في الخادم ولا يظهر مرة أخرى. لا ترسله في المحادثات.</p>
+      <button class="btn ghost block" data-close style="margin-top:10px">إغلاق</button>`, (el) => {
+      async function refreshStatus() {
+        const box = $('#smsStatus', el);
+        if (!state.list.settings.sms_configured) return;
+        try {
+          const r = await call('alfikr_admin_sms_status');
+          $('#smsSenders', el).innerHTML = r.senders.map((x) => `<option value="${F.esc(x.name)}">${F.esc(x.status)} · ${F.esc(x.destination || '')}</option>`).join('');
+          if (!$('#smsSender', el).value && r.senders.length) $('#smsSender', el).value = (r.senders.find((x) => x.status === 'active') || r.senders[0]).name;
+          box.className = 'notice ok';
+          box.innerHTML = `✓ الحساب متصل${r.balance ? ` · الرصيد <b class="num">${F.esc(r.balance.amount)} ${F.esc(r.balance.currency || '')}</b>` : ''}${r.senders.length ? ` · أسماء المرسل: ${r.senders.map((x) => F.esc(x.name) + (x.status === 'active' ? '' : ' (' + F.esc(x.status) + ')')).join('، ')}` : ' · لا توجد أسماء مرسل مفعّلة بعد'}`;
+        } catch (e) { box.className = 'notice warn'; box.textContent = F.errorText(e); }
+      }
+      refreshStatus();
+      $('#smsSave', el).onclick = async (ev) => {
+        const b = ev.currentTarget; F.busy(b, true);
+        try {
+          const args = { p_sender: $('#smsSender', el).value.trim() };
+          const tok = $('#smsTok', el).value.trim();
+          if (tok) args.p_sms_token = tok;
+          const r = await call('alfikr_admin_save_sms', args);
+          state.list.settings.sms_configured = r.sms_configured; state.list.settings.sms_sender = r.sms_sender;
+          $('#smsTok', el).value = '';
+          F.toast('تم الحفظ', 'ok');
+          refreshStatus();
+        } catch (e) { fail(e); } finally { F.busy(b, false); }
+      };
+      $('#smsTest', el).onclick = async (ev) => {
+        const b = ev.currentTarget; F.busy(b, true);
+        try { await call('alfikr_admin_sms_test', { p_phone: $('#smsTestNo', el).value }); F.toast('تم إرسال الرسالة التجريبية', 'ok'); }
+        catch (e) { fail(e); } finally { F.busy(b, false); }
+      };
+    });
+  }
+
   /* ───────── SETTINGS ───────── */
   async function loadSettings(force) {
     try { await ensureList(force === true); if (state.tab === 'settings') renderSettings(); } catch (e) { fail(e); }
@@ -1378,6 +1484,9 @@
           <div class="sec-row"><div><div class="bold">الرمز الاحتياطي ${s.has_recovery_code ? '<span class="pill ok">مفعّل</span>' : '<span class="pill mute">اختياري</span>'}</div>
             <div class="tiny muted">رمز تحفظه عندك، يعيد لك الدخول إذا لم يصلك الإيميل</div></div>
             <button class="btn sm ghost" id="newCode">${s.has_recovery_code ? 'رمز جديد' : 'إنشاء الرمز'}</button></div>
+          <div class="sec-row"><div><div class="bold">الرسائل النصية (تقنيات) ${s.sms_configured ? '<span class="pill ok">مفعّلة</span>' : '<span class="pill mute">غير مفعّلة</span>'}</div>
+            <div class="tiny muted">تذكير الموظفين بتسجيل الحضور برسالة SMS</div></div>
+            <button class="btn sm ghost" id="smsSetup">إعداد</button></div>
           <div class="sec-row"><div><div class="bold">الأجهزة المسجّلة</div>
             <div class="tiny muted">${s.company_email ? 'يصلك إيميل عند كل تسجيل دخول. ' : ''}راجع الأجهزة الداخلة إلى لوحة التحكم وأخرج أي جهاز</div></div>
             <button class="btn sm ghost" id="devices">عرض</button></div>
@@ -1409,6 +1518,7 @@
     $('#chgPwd').onclick = changePasswordSheet;
     $('#newCode').onclick = recoveryCodeSheet;
     $('#devices').onclick = devicesSheet;
+    $('#smsSetup').onclick = smsSettingsSheet;
     $('#geoLogs').onclick = geoLogsSheet;
     const tm = $('#testMail');
     if (tm) tm.onclick = async () => {

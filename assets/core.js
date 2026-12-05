@@ -12,6 +12,9 @@
 
   const ERRORS = {
     invalid_login: 'بيانات الدخول غير صحيحة',
+    sms_not_configured: 'أضف مفتاح تقنيات في الإعدادات ← الرسائل النصية أولاً',
+    sms_no_sender: 'اختر اسم المرسل في الإعدادات ← الرسائل النصية',
+    sms_wrong_token: 'مفتاح تقنيات غير صحيح، انسخه من لوحة تقنيات مرة أخرى',
     too_many_attempts: 'محاولات كثيرة، حاول مرة أخرى بعد قليل',
     unauthorized: 'انتهت الجلسة، الرجاء تسجيل الدخول مجدداً',
     location_required: 'شغّل خدمة الموقع واسمح للمتصفح بالوصول إليها لتسجيل البصمة',
@@ -51,6 +54,7 @@
 
   function errorText(err) {
     const code = (err && (err.code || err.message)) || 'network';
+    if (/^sms_failed:/.test(code)) return I.T('تعذّر إرسال الرسالة') + ': ' + code.slice(11);
     return ERRORS[code] || 'حدث خطأ غير متوقع، حاول مرة أخرى';
   }
 
