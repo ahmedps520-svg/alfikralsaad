@@ -19,6 +19,11 @@
 .tile .k { font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 6px; }
 .tile .k::before { content: ""; width: 8px; height: 8px; border-radius: 3px; background: var(--c, var(--brand)); }
 .tile .v { font-size: 24px; font-weight: 700; line-height: 1.2; }
+button.tile { font: inherit; color: inherit; border: 2px solid transparent; text-align: start; width: 100%; cursor: pointer; transition: transform .15s, border-color .2s, background .2s; }
+button.tile:active { transform: scale(.96); }
+button.tile:hover { background: color-mix(in srgb, var(--c) 10%, var(--surface-2)); }
+button.tile.active { border-color: var(--c); background: color-mix(in srgb, var(--c) 14%, var(--surface-2)); }
+.ring.tap { cursor: pointer; }
 
 .bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 10px; align-items: end; height: 140px; padding-top: 8px; }
 .bars .col { display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }

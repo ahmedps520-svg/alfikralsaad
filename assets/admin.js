@@ -292,13 +292,14 @@
     const pct = total ? Math.round((present / total) * 100) : 0;
     const C = 2 * Math.PI * 48;
     const isToday = state.date === o.today;
-    const counts = { all: total, in: rows.filter((r) => r.last_in).length, late, absent, out };
+    const counts = { all: total, present, in: rows.filter((r) => r.last_in).length, late, absent, out };
     const sites = Array.from(new Set(rows.map((r) => (r.in_site || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
     if (state.siteFilter && !sites.includes(state.siteFilter)) state.siteFilter = '';
 
     const q = state.q.trim().toLowerCase();
     const filtered = rows.filter((r) => {
       const b = bucket(r);
+      if (state.filter === 'present' && !r.check_in) return false;
       if (state.filter === 'in' && !r.last_in) return false;
       if (state.filter === 'late' && r.status !== 'late') return false;
       if (state.filter === 'absent' && b !== 'absent') return false;
@@ -317,7 +318,7 @@
         <span class="lbl">${day}</span></div>`;
     }).join('');
 
-    const chips = [['all', 'الكل'], ['in', 'في العمل'], ['late', 'متأخر'], ['absent', 'غائب'], ['out', 'انصرف']]
+    const chips = [['all', 'الكل'], ['present', 'حاضر'], ['in', 'في العمل'], ['late', 'متأخر'], ['absent', 'غائب'], ['out', 'انصرف']]
       .map(([k, l]) => `<button class="chip ${state.filter === k ? 'active' : ''}" data-f="${k}">${l}<b>${counts[k]}</b></button>`).join('');
 
     const items = filtered.map((r, i) => {
@@ -348,10 +349,10 @@
             <circle class="bar" cx="56" cy="56" r="48" stroke-dasharray="${C}" stroke-dashoffset="${quiet ? C - (C * pct) / 100 : C}" id="ringBar"/></svg>
             <div class="pct"><div><b class="num" id="pctNum">${quiet ? pct : 0}%</b><span>نسبة الحضور</span></div></div></div>
           <div class="tiles">
-            <div class="tile" style="--c:var(--ok)"><div class="k">حاضر</div><div class="v" data-count="${present}">0</div></div>
-            <div class="tile" style="--c:var(--warn);animation-delay:60ms"><div class="k">متأخر</div><div class="v" data-count="${late}">0</div></div>
-            <div class="tile" style="--c:var(--bad);animation-delay:120ms"><div class="k">غائب</div><div class="v" data-count="${absent}">0</div></div>
-            <div class="tile" style="--c:var(--info);animation-delay:180ms"><div class="k">انصرف</div><div class="v" data-count="${out}">0</div></div>
+            <button type="button" class="tile tap ${state.filter === 'present' ? 'active' : ''}" data-tile="present" style="--c:var(--ok)"><div class="k">حاضر</div><div class="v" data-count="${present}">${quiet ? present : 0}</div></button>
+            <button type="button" class="tile tap ${state.filter === 'late' ? 'active' : ''}" data-tile="late" style="--c:var(--warn);animation-delay:60ms"><div class="k">متأخر</div><div class="v" data-count="${late}">${quiet ? late : 0}</div></button>
+            <button type="button" class="tile tap ${state.filter === 'absent' ? 'active' : ''}" data-tile="absent" style="--c:var(--bad);animation-delay:120ms"><div class="k">غائب</div><div class="v" data-count="${absent}">${quiet ? absent : 0}</div></button>
+            <button type="button" class="tile tap ${state.filter === 'out' ? 'active' : ''}" data-tile="out" style="--c:var(--info);animation-delay:180ms"><div class="k">انصرف</div><div class="v" data-count="${out}">${quiet ? out : 0}</div></button>
           </div>
         </div>
         <p class="tiny muted center" style="margin:12px 0 0">${dateLabel} · ${total.toLocaleString(F.LOCALE)} موظف نشط${isToday ? ' · يتحدث تلقائياً' : ''}</p>
@@ -363,7 +364,7 @@
         <div class="legend"><span><i style="background:var(--brand)"></i>في الوقت</span><span><i style="background:var(--gold)"></i>متأخر</span></div>
       </div>
 
-      <div class="section-title"><span>الموظفون <span class="tiny muted num">${filtered.length}</span></span>
+      <div class="section-title" id="todayList"><span>الموظفون <span class="tiny muted num">${filtered.length}</span></span>
         <button class="chip" id="printToday">${F.ICONS.printer} طباعة الكشف</button></div>
       <div class="search"><input class="input" id="q" placeholder="ابحث بالاسم أو الهوية أو الجوال أو الموقع" value="${F.esc(state.q)}">${F.ICONS.search}</div>
       <div class="filters">
@@ -390,6 +391,16 @@
     $('#dateInp').onchange = (e) => { if (e.target.value) { state.date = e.target.value; loadToday(true); } };
     $('#bars').querySelectorAll('.col').forEach((c) => c.onclick = () => { state.date = c.dataset.d; loadToday(true); });
     document.querySelectorAll('.chip[data-f]').forEach((c) => c.onclick = () => { state.filter = c.dataset.f; renderToday(true); });
+    // The four summary boxes are shortcuts: tap → show those employees (tap again → everyone).
+    document.querySelectorAll('[data-tile]').forEach((t) => t.onclick = () => {
+      F.vibrate(8);
+      state.filter = state.filter === t.dataset.tile ? 'all' : t.dataset.tile;
+      renderToday(true);
+      const l = $('#todayList');
+      if (l && state.filter !== 'all') l.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    const ring = document.querySelector('.ring');
+    if (ring) { ring.classList.add('tap'); ring.onclick = () => { state.filter = 'all'; renderToday(true); const l = $('#todayList'); if (l) l.scrollIntoView({ behavior: 'smooth', block: 'start' }); }; }
     $('#fDept').onchange = (e) => { state.deptFilter = e.target.value; renderToday(true); };
     $('#fSite').onchange = (e) => { state.siteFilter = e.target.value; renderToday(true); };
     $('#printToday').onclick = () => A.reports.printDaily(filtered);
