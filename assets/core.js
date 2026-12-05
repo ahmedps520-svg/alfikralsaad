@@ -249,6 +249,29 @@
     search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>',
   };
 
+  // Search that works the way people type Arabic names: every word may match on its own and in any
+  // order ("محمد احمد" finds "محمد عبدالله أحمد"), أ/إ/آ = ا, ة = ه, ى = ي, Arabic digits = 0-9,
+  // and "عبد الله" = "عبدالله". Numbers (3+ digits) match inside IDs / mobiles.
+  function norm(v) {
+    return String(v == null ? '' : v).toLowerCase()
+      .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+      .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+      .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+      .replace(/\s+/g, ' ').trim();
+  }
+  function match(query, fields) {
+    const q = norm(query);
+    if (!q) return true;
+    const hay = norm((fields || []).join(' '));
+    const digitsHay = (fields || []).map((f) => norm(f).replace(/\D/g, '')).join(' ');
+    const ok = q.split(' ').every((w) => {
+      if (hay.includes(w)) return true;
+      const d = w.replace(/\D/g, '');
+      return d.length >= 3 && d.length === w.length && digitsHay.includes(d);
+    });
+    return ok || hay.replace(/ /g, '').includes(q.replace(/ /g, ''));
+  }
+
   // Store links for the employee apps. When BOTH are set, opening the employee website in a normal
   // browser shows a "download the app" screen instead (the apps themselves still load the site inside).
   // Add ?web=1 to the address to open the website anyway.
@@ -270,6 +293,6 @@
   window.Fikr = {
     get LOCALE() { return L(); }, get lang() { return I.lang; }, T: I.T, langSwitch: (x) => (I.switchHtml ? I.switchHtml(x) : ''),
     CONFIG, rpc, errorText, store, fmtTime, fmtDate, fmtHijri, fmtDuration, fmtClock, todayISO, addDays,
-    initials, esc, statusPill, STATUS, toast, sheet, confirmSheet, busy, countUp, vibrate, distanceM, ICONS, native, APP_LINKS,
+    initials, esc, statusPill, STATUS, toast, sheet, confirmSheet, busy, countUp, vibrate, distanceM, ICONS, native, APP_LINKS, norm, match,
   };
 })();

@@ -313,7 +313,7 @@
       if (state.filter === 'out' && b !== 'out') return false;
       if (!deptMatch(r, state.deptFilter)) return false;
       if (state.siteFilter && (r.in_site || '').trim() !== state.siteFilter) return false;
-      return !q || [r.name, r.code, r.national_id, r.phone, r.department, r.in_site].join(' ').toLowerCase().includes(q);
+      return F.match(q, [r.name, r.code, r.national_id, r.phone, r.department, r.in_site]);
     });
 
     const maxWeek = Math.max(total, ...o.week.map((w) => w.on_time + w.late), 1);
@@ -490,9 +490,11 @@
         <div class="kv"><span class="k">مدة العمل</span><span class="v">${r.check_in ? F.fmtDuration(workedMs(r)) : '—'}</span></div>
         ${r.phone ? `<div class="kv"><span class="k">الجوال</span><span class="v num">${F.esc(r.phone)}</span></div>` : ''}
       </div>
+      <button class="btn ghost block" id="dayHist" style="margin-top:14px">📅 سجل الدوام (كل الأشهر)</button>
       ${wa ? `<a class="btn wa block" style="margin-top:14px" target="_blank" rel="noopener" href="${F.esc(wa)}">${F.ICONS.whatsapp} إرسال تذكير واتساب</a>` : ''}
       ${r.attendance_id ? `<button class="btn soft-danger block" id="dayDel" style="margin-top:14px">${F.ICONS.trash} حذف بصمات هذا اليوم</button>` : ''}
       <button class="btn ghost block" data-close style="margin-top:10px">إغلاق</button>`, async (el, close) => {
+      $('#dayHist', el).onclick = () => { close(); setTimeout(() => historySheet(r), 260); };
       const del = $('#dayDel', el);
       if (del) del.onclick = async () => {
         close();
@@ -521,7 +523,7 @@
       if (state.empStatus === 'active' && !e.active) return false;
       if (state.empStatus === 'inactive' && e.active) return false;
       if (!deptMatch(e, state.empDept)) return false;
-      return !q || [e.name, e.code, e.national_id, e.phone, e.department, e.job_title].join(' ').toLowerCase().includes(q);
+      return F.match(q, [e.name, e.code, e.national_id, e.phone, e.department, e.job_title]);
     });
     const active = emps.filter((e) => e.active).length;
     const noId = emps.filter((e) => !e.national_id).length;
@@ -631,6 +633,7 @@
   function hoursSheet(e) {
     F.sheet(`<div class="row" style="margin-bottom:16px"><div class="avatar" style="background:color-mix(in srgb,var(--brand) 12%,transparent);color:var(--brand);border:0">${F.esc(F.initials(e.name))}</div>
       <div style="flex:1"><h3 style="margin:0">${F.esc(e.name)}</h3><div class="muted small num">${F.esc(e.national_id || e.phone || '')}</div></div></div>
+      <button class="btn soft block" id="hHist" style="margin-bottom:14px">📅 سجل الدوام — السنة الحالية والسابقة وكل الأشهر</button>
       ${hoursCard(e.shift_start, e.shift_end)}
       <button class="btn block" id="hSave" style="margin-top:16px">حفظ أوقات الدوام</button>
       <div class="grid-2" style="margin-top:10px">
@@ -639,6 +642,7 @@
       </div>
       <button class="btn ghost block" data-close style="margin-top:10px">إغلاق</button>`, (el, close) => {
       const { start, end } = bindHours(el);
+      $('#hHist', el).onclick = () => { close(); setTimeout(() => historySheet(e), 260); };
       $('#hEdit', el).onclick = () => { close(); setTimeout(() => employeeForm(e), 260); };
       $('#hPin', el).onclick = () => { close(); setTimeout(() => resetPin(e), 260); };
       $('#hSave', el).onclick = async (ev) => {
@@ -920,7 +924,8 @@
             <button class="btn ghost" id="rPrint">${F.ICONS.printer} طباعة</button>
           </div>
         </div>
-        <div class="search" style="margin-top:12px"><input class="input" id="rq" type="search" placeholder="ابحث عن موظف بالاسم أو الهوية أو الجوال" value="${F.esc(state.recQ)}" autocomplete="off">${F.ICONS.search}</div>
+        <div class="search" style="margin-top:12px"><input class="input" id="rq" type="search" list="rqNames" placeholder="ابحث عن موظف بالاسم أو الهوية أو الجوال" value="${F.esc(state.recQ)}" autocomplete="off">${F.ICONS.search}
+          <datalist id="rqNames">${state.list.employees.map((e) => `<option value="${F.esc(e.name)}">`).join('')}</datalist></div>
         <div class="chips" style="margin:10px 0 0">
           <button class="chip ${state.recAudit === 'all' ? 'active' : ''}" data-audit="all">الكل<b>${days.length}${state.prints.next ? '+' : ''}</b></button>
           <button class="chip ${state.recAudit === 'missing' ? 'active' : ''}" data-audit="missing">نسي الانصراف<b>${missingCount}</b></button>
@@ -977,7 +982,7 @@
   async function loadDocs(force) {
     try {
       await ensureList();
-      if (state.docs && !force) renderDocs(); else view(hero('أوراق السلامة', 'المستندات التي رفعها الموظفون') + skeleton());
+      if (state.docs && !force) renderDocs(); else view(hero('الأعذار الطبية', 'الأعذار الطبية التي رفعها الموظفون') + skeleton());
       const res = await call('alfikr_admin_docs', { p_employee: state.docEmp || null, p_limit: 40 });
       state.docs = { items: res.items, next: res.next_before };
       if (state.tab === 'docs') renderDocs();
@@ -1000,12 +1005,12 @@
       <div class="meta"><div class="t">${F.esc(d.title)}</div>
         <div class="s">${F.esc(d.name || '')} · ${F.fmtDate(d.created_at, { year: 'numeric', weekday: undefined })} · <span class="num">${d.pages}</span> ${d.pages === 1 ? 'صفحة' : 'صفحات'}</div></div>
       <a class="icon-btn sm" href="${F.esc(d.url || '#')}" target="_blank" rel="noopener" data-open aria-label="فتح الملف">${F.ICONS.doc}</a></div>`).join('');
-    view(hero('أوراق السلامة', 'المستندات التي رفعها الموظفون') + `
+    view(hero('الأعذار الطبية', 'الأعذار الطبية التي رفعها الموظفون') + `
       <div class="page">
         <div class="card lift">
           <label class="field" style="margin:0"><span>الموظف</span><select class="input" id="docEmp">${empOpts}</select></label>
         </div>
-        <div style="margin-top:14px">${items.length ? `<div class="list">${rows}</div>` : '<div class="card empty"><div class="ico">📄</div>لا توجد أوراق مرفوعة</div>'}</div>
+        <div style="margin-top:14px">${items.length ? `<div class="list">${rows}</div>` : '<div class="card empty"><div class="ico">📄</div>لا توجد أعذار طبية مرفوعة</div>'}</div>
         ${state.docs.next ? '<button class="btn ghost block" id="moreDocs" style="margin-top:14px">تحميل المزيد</button>' : ''}
       </div>`);
     bindRefresh(() => loadDocs(true));
@@ -1091,11 +1096,7 @@
     const f = TRK_FILTERS.find((x) => x[0] === state.trkFilter) || TRK_FILTERS[0];
     if (!f[2](r)) return false;
     if (state.trkDept && !deptMatch(r, state.trkDept)) return false;
-    const q = (state.trkQ || '').trim().toLowerCase();
-    if (!q) return true;
-    const qd = toDigits(q);
-    return [r.name, r.department, r.job_title, r.code].join(' ').toLowerCase().includes(q) ||
-      (qd.length >= 3 && [r.phone, r.national_id].some((x) => toDigits(x).includes(qd)));
+    return F.match(state.trkQ, [r.name, r.department, r.job_title, r.code, r.phone, r.national_id]);
   }
   function stateLine(r, tz) {
     if (r.state === 'working') return `${F.T('يعمل منذ')} <span class="num">${F.fmtTime(r.last_in, tz)}</span>${r.status === 'late' ? ` · <span class="txt-warn">${F.T('متأخر')}</span>` : ''}`;
@@ -1355,6 +1356,137 @@
       <p class="muted small" style="margin-top:-4px">${F.T('«رفض الإذن» يُحل من إعدادات الهاتف. «غير متاح» أو «انتهت المهلة»: خدمة الموقع مغلقة أو الإشارة ضعيفة داخل المبنى.')}</p>
       ${res.items.length ? `<div class="list">${rows}</div>` : `<div class="card empty"><div class="ico">✅</div>${F.T('لا توجد مشاكل مسجّلة')}</div>`}
       <button class="btn ghost block" data-close style="margin-top:12px">${F.T('إغلاق')}</button>`);
+  }
+
+
+  /* ───────── one employee's attendance history (any year / month / custom range) ───────── */
+  function localMin(iso) {
+    const p = new Intl.DateTimeFormat('en-GB', { timeZone: state.tz, hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(iso));
+    const g = (t) => Number((p.find((x) => x.type === t) || {}).value || 0);
+    return (g('hour') % 24) * 60 + g('minute');
+  }
+  function lateOf(iso, shiftStart, grace) {
+    let diff = localMin(iso) - hmMin(shiftStart);
+    if (diff < -720) diff += 1440;
+    return diff > grace ? diff : 0;
+  }
+  const hm = (mins) => { const m = Math.max(0, Math.round(mins)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+  const monthName = (y, m) => new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString(F.LOCALE, { month: 'long', timeZone: 'UTC' });
+  const lastDay = (y, m) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+
+  async function historySheet(emp) {
+    await ensureList();
+    const e = state.list.employees.find((x) => x.id === emp.id) || emp;
+    const today = F.todayISO(state.tz);
+    const thisYear = Number(today.slice(0, 4));
+    const v = { year: thisYear, month: 0, from: '', to: '', custom: false };
+    F.sheet(`<div class="row" style="margin-bottom:12px"><div class="avatar">${F.esc(F.initials(e.name))}</div>
+        <div style="flex:1"><h3 style="margin:0">${F.esc(e.name)}</h3><div class="muted small"><span class="num">${F.esc(e.national_id || e.phone || '')}</span> · ${F.T('الدوام')} <span class="num">${F.esc(e.shift_start)}–${F.esc(e.shift_end)}</span></div></div></div>
+      <div class="chips" id="hsYears">
+        <button class="chip" data-y="${thisYear}">${F.T('السنة الحالية')} <b class="num">${thisYear}</b></button>
+        <button class="chip" data-y="${thisYear - 1}">${F.T('السنة الماضية')} <b class="num">${thisYear - 1}</b></button>
+        <button class="chip" data-y="custom">${F.T('من تاريخ إلى تاريخ')}</button>
+      </div>
+      <div id="hsMonthWrap" style="margin-top:10px"><select class="input" id="hsMonth" aria-label="${F.T('الشهر')}"></select></div>
+      <div id="hsCustom" class="grid-2" style="margin-top:10px" hidden>
+        <label class="field" style="margin:0"><span>${F.T('من')}</span><input class="input" type="date" id="hsFrom"></label>
+        <label class="field" style="margin:0"><span>${F.T('إلى')}</span><input class="input" type="date" id="hsTo" max="${today}"></label>
+      </div>
+      <div id="hsBody" style="margin-top:14px"><div class="skel" style="height:90px"></div></div>
+      <div class="grid-2" style="margin-top:12px">
+        <button class="btn ghost" id="hsXlsx">${F.ICONS.download || '⬇'} ${F.T('تصدير إكسل')}</button>
+        <button class="btn ghost" data-close>${F.T('إغلاق')}</button>
+      </div>`, (el) => {
+      let last = null; // { days, sum, from, to }
+      const monthSel = $('#hsMonth', el);
+      function fillMonths() {
+        const maxM = v.year === thisYear ? Number(today.slice(5, 7)) : 12;
+        monthSel.innerHTML = `<option value="0">${F.T('كل الأشهر')}</option>` +
+          Array.from({ length: maxM }, (_, i) => `<option value="${i + 1}" ${v.month === i + 1 ? 'selected' : ''}>${monthName(v.year, i + 1)} ${v.year}</option>`).join('');
+        monthSel.value = String(v.month);
+      }
+      function range() {
+        if (v.custom) return v.from && v.to ? [v.from, v.to < today ? v.to : today] : null;
+        const from = v.month ? `${v.year}-${String(v.month).padStart(2, '0')}-01` : `${v.year}-01-01`;
+        let to = v.month ? lastDay(v.year, v.month) : `${v.year}-12-31`;
+        if (to > today) to = today;
+        return from > today ? null : [from, to];
+      }
+      async function load() {
+        el.querySelectorAll('#hsYears .chip').forEach((c) => c.classList.toggle('active', v.custom ? c.dataset.y === 'custom' : Number(c.dataset.y) === v.year));
+        $('#hsMonthWrap', el).hidden = v.custom; $('#hsCustom', el).hidden = !v.custom;
+        const body = $('#hsBody', el);
+        const r = range();
+        if (!r) { body.innerHTML = `<div class="card empty" style="box-shadow:none">${F.T('اختر الفترة')}</div>`; return; }
+        body.innerHTML = '<div class="skel" style="height:90px"></div>';
+        try {
+          const recs = await call('alfikr_admin_attendance', { p_from: r[0], p_to: r[1], p_employee: e.id });
+          const byDate = new Map(recs.map((x) => [x.work_date, x]));
+          const st = state.list.settings, grace = Number(st.grace_minutes) || 0, weekend = new Set(st.weekend_days || []);
+          const joined = e.created_at ? new Intl.DateTimeFormat('en-CA', { timeZone: state.tz }).format(new Date(e.created_at)) : r[0];
+          const days = [];
+          for (let d = r[0]; d <= r[1]; d = F.addDays(d, 1)) {
+            const rec = byDate.get(d);
+            const off = weekend.has(new Date(d + 'T12:00:00Z').getUTCDay());
+            if (rec && rec.check_in) {
+              const late = off ? 0 : lateOf(rec.check_in, e.shift_start, grace);
+              days.push({ d, kind: off ? 'offwork' : late ? 'late' : 'present', rec, late, worked: Number(rec.worked_minutes || 0) });
+            } else if (!off && d >= joined && d < today) days.push({ d, kind: 'absent' });
+          }
+          const sum = { present: 0, absent: 0, lateDays: 0, late: 0, worked: 0 };
+          days.forEach((x) => { if (x.kind === 'absent') sum.absent++; else { sum.present++; sum.worked += x.worked; if (x.late) { sum.lateDays++; sum.late += x.late; } } });
+          last = { days, sum, from: r[0], to: r[1] };
+          const tiles = `<div class="hs-tiles">
+            <div><b class="num">${sum.present}</b><span>${F.T('أيام الحضور')}</span></div>
+            <div class="bad"><b class="num">${sum.absent}</b><span>${F.T('أيام الغياب')}</span></div>
+            <div class="warn"><b class="num">${hm(sum.late)}</b><span>${F.T('ساعات التأخير')} · <span class="num">${sum.lateDays}</span> ${F.T('يوم')}</span></div>
+            <div><b class="num">${hm(sum.worked)}</b><span>${F.T('ساعات العمل')}</span></div></div>`;
+          if (!v.custom && !v.month) {
+            // year → one row per month; tap a month for its days
+            const maxM = v.year === thisYear ? Number(today.slice(5, 7)) : 12;
+            const rows = Array.from({ length: maxM }, (_, i) => {
+              const m = i + 1, key = `${v.year}-${String(m).padStart(2, '0')}`;
+              const md = days.filter((x) => x.d.startsWith(key));
+              const p = md.filter((x) => x.kind !== 'absent').length, a = md.filter((x) => x.kind === 'absent').length;
+              const lt = md.reduce((t, x) => t + (x.late || 0), 0), wk = md.reduce((t, x) => t + (x.worked || 0), 0);
+              return `<tr data-m="${m}"><td>${monthName(v.year, m)}</td><td class="num">${p}</td><td class="num ${a ? 'txt-bad' : ''}">${a}</td><td class="num ${lt ? 'txt-warn' : ''}">${hm(lt)}</td><td class="num">${hm(wk)}</td></tr>`;
+            }).reverse().join('');
+            body.innerHTML = tiles + `<div class="hs-table-wrap"><table class="hs-table"><thead><tr><th>${F.T('الشهر')}</th><th>${F.T('حضور')}</th><th>${F.T('غياب')}</th><th>${F.T('تأخير')}</th><th>${F.T('ساعات')}</th></tr></thead><tbody>${rows}</tbody></table></div>
+              <p class="tiny muted center" style="margin:8px 0 0">${F.T('اضغط على شهر لعرض أيامه')}</p>`;
+            body.querySelectorAll('tr[data-m]').forEach((tr) => tr.onclick = () => { v.month = Number(tr.dataset.m); fillMonths(); load(); });
+          } else {
+            const label = { present: F.T('في الوقت'), late: F.T('متأخر'), absent: F.T('غائب'), offwork: F.T('عمل في عطلة') };
+            const list = days.slice().reverse().map((x) => `<div class="item hs-day ${x.kind}">
+              <div class="hs-date"><b class="num">${Number(x.d.slice(8))}</b><span>${new Date(x.d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { weekday: 'short', timeZone: 'UTC' })}</span></div>
+              <div class="meta"><div class="t">${x.rec ? `<span class="num">${F.fmtTime(x.rec.check_in, state.tz)}</span> ← <span class="num">${x.rec.check_out && !x.rec.last_in ? F.fmtTime(x.rec.check_out, state.tz) : '—'}</span>` : F.T('لم يسجّل حضوراً')}</div>
+                <div class="s">${x.rec ? `${F.T('مدة العمل')} <span class="num">${hm(x.worked)}</span>${x.late ? ` · ${F.T('تأخير')} <span class="num">${hm(x.late)}</span>` : ''}${x.rec.in_site ? ' · ' + F.esc(x.rec.in_site) : ''}` : ''}</div></div>
+              <span class="pill ${x.kind === 'absent' ? 'bad' : x.kind === 'late' ? 'warn' : 'ok'}">${label[x.kind]}</span></div>`).join('');
+            body.innerHTML = tiles + (days.length ? `<div class="list" style="margin-top:12px">${list}</div>` : `<div class="card empty" style="box-shadow:none">${F.T('لا توجد أيام عمل في هذه الفترة')}</div>`);
+          }
+        } catch (err) { body.innerHTML = `<div class="card empty" style="box-shadow:none">${F.esc(F.errorText(err))}</div>`; }
+      }
+      el.querySelectorAll('#hsYears .chip').forEach((c) => c.onclick = () => {
+        if (c.dataset.y === 'custom') { v.custom = true; if (!v.from) { v.from = today.slice(0, 8) + '01'; v.to = today; $('#hsFrom', el).value = v.from; $('#hsTo', el).value = v.to; } }
+        else { v.custom = false; v.year = Number(c.dataset.y); v.month = 0; fillMonths(); }
+        load();
+      });
+      monthSel.onchange = () => { v.month = Number(monthSel.value); load(); };
+      $('#hsFrom', el).onchange = (ev) => { v.from = ev.target.value; load(); };
+      $('#hsTo', el).onchange = (ev) => { v.to = ev.target.value; load(); };
+      $('#hsXlsx', el).onclick = () => {
+        if (!last) return;
+        const X = window.FikrXlsx, rtl = F.lang !== 'en';
+        const label = { present: 'في الوقت', late: 'متأخر', absent: 'غائب', offwork: 'عمل في عطلة' };
+        const rows = last.days.map((x) => [x.d, new Date(x.d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { weekday: 'long', timeZone: 'UTC' }),
+          F.T(label[x.kind]), x.rec ? F.fmtTime(x.rec.check_in, state.tz) : '', x.rec && x.rec.check_out && !x.rec.last_in ? F.fmtTime(x.rec.check_out, state.tz) : '',
+          x.rec ? hm(x.worked) : '', x.late ? hm(x.late) : '', x.rec ? (x.rec.in_site || '') : '']);
+        rows.push([], [F.T('الإجمالي'), '', `${F.T('حضور')} ${last.sum.present} · ${F.T('غياب')} ${last.sum.absent}`, '', '', hm(last.sum.worked), hm(last.sum.late), '']);
+        X.download(`attendance_${(e.national_id || e.code || 'employee')}_${last.from}_${last.to}.xlsx`, [{ name: F.T('سجل الدوام'), rtl, rows,
+          headers: ['التاريخ', 'اليوم', 'الحالة', 'الحضور', 'الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'الموقع'].map(F.T), widths: [12, 12, 14, 10, 10, 14, 13, 24] }]);
+      };
+      fillMonths();
+      load();
+    });
   }
 
   /* ───────── SMS reminders (Taqnyat) ───────── */

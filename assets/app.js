@@ -681,8 +681,8 @@
     </div>`;
   }
 
-  /* ───────── safety papers (photographed pages → one PDF) ───────── */
-  const DOC_TITLES = ['شهادة سلامة', 'تصريح عمل', 'فحص طبي', 'تقرير حادث', 'تدريب سلامة', 'هوية / إقامة'];
+  /* ───────── medical excuses (photographed pages → one PDF) ───────── */
+  const DOC_TITLES = ['عذر طبي', 'إجازة مرضية', 'تقرير طبي', 'مراجعة مستشفى', 'موعد طبي'];
   const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
 
   function docsView() {
@@ -693,18 +693,18 @@
         <div class="s">${F.fmtDate(d.created_at, { year: 'numeric', weekday: undefined })} · <span class="num">${d.pages}</span> ${d.pages === 1 ? 'صفحة' : 'صفحات'} · <span class="num">${fmtSize(d.size_bytes)}</span></div></div>
       <span class="open-ico">${F.ICONS.doc}</span></a>`).join('');
     return `
-    <header class="hero"><div class="hero-top"><div><p class="sub">صوّر الأوراق وارفعها PDF</p><h1>أوراق السلامة</h1></div>
+    <header class="hero"><div class="hero-top"><div><p class="sub">صوّر العذر الطبي وارفعه PDF</p><h1>العذر الطبي</h1></div>
       <div class="row" style="gap:8px">${F.langSwitch('glass')}<button class="icon-btn" id="refreshBtn" aria-label="تحديث">${F.ICONS.refresh}</button></div></div></header>
     <div class="page">
       <div class="card lift center">
         <div class="scan-badge">${F.ICONS.camera}</div>
-        <div class="bold" style="font-size:17px">رفع ورقة جديدة</div>
+        <div class="bold" style="font-size:17px">رفع عذر طبي</div>
         <p class="muted small" style="margin:4px 0 14px">صوّر كل صفحة بالكاميرا، ونحوّلها لك إلى ملف PDF واحد</p>
-        <button class="btn block" id="newDoc">${F.ICONS.camera} تصوير الأوراق</button>
+        <button class="btn block" id="newDoc">${F.ICONS.camera} تصوير العذر الطبي</button>
       </div>
-      <div class="section-title"><span>أوراقي المرفوعة</span>${docs ? `<span class="tiny muted">${docs.length}</span>` : ''}</div>
+      <div class="section-title"><span>الأعذار المرفوعة</span>${docs ? `<span class="tiny muted">${docs.length}</span>` : ''}</div>
       ${!docs ? '<div class="card"><div class="skel" style="height:56px"></div><div class="skel" style="height:56px;margin-top:10px"></div></div>'
-        : docs.length ? `<div class="list">${items}</div>` : '<div class="card empty"><div class="ico">📄</div>لم ترفع أي أوراق بعد</div>'}
+        : docs.length ? `<div class="list">${items}</div>` : '<div class="card empty"><div class="ico">📄</div>لم ترفع أي عذر طبي بعد</div>'}
     </div>`;
   }
   async function mountDocs(force) {
@@ -722,7 +722,7 @@
     let stream = null, done = false;
     const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
     F.sheet(`
-      <h3>تصوير الأوراق</h3>
+      <h3>تصوير العذر الطبي</h3>
       <div class="scan-cam"><video id="scanVideo" playsinline autoplay muted></video><div class="scan-frame"></div>
         <div class="cam-msg" id="scanMsg">جارٍ تشغيل الكاميرا…</div><span class="scan-count" id="scanCount" hidden></span></div>
       <div class="grid-2" style="margin-top:12px">
@@ -732,7 +732,7 @@
       <input type="file" id="scanFile" accept="image/*" multiple hidden>
       <div class="thumbs" id="scanThumbs"></div>
       <label class="field" style="margin-top:14px"><span>اسم المستند *</span>
-        <input class="input" id="docTitle" list="docTitles" maxlength="100" placeholder="مثال: شهادة سلامة">
+        <input class="input" id="docTitle" list="docTitles" maxlength="100" placeholder="مثال: إجازة مرضية">
         <datalist id="docTitles">${DOC_TITLES.map((t) => `<option value="${t}">`).join('')}</datalist></label>
       <label class="field"><span>ملاحظة (اختياري)</span><input class="input" id="docNote" maxlength="300"></label>
       <button class="btn block" id="docUpload" disabled>${F.ICONS.upload} حفظ كـ PDF ورفع</button>

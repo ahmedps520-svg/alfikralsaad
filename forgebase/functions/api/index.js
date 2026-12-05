@@ -282,6 +282,28 @@ async function sendSms(db, s, phone, body) {
   return { ok: false, error: String(msg).slice(0, 200) };
 }
 
+// Same search rules as the dashboard (assets/core.js → match): words in any order, Arabic letter
+// variants folded, "عبد الله" = "عبدالله", 3+ digit numbers match inside IDs / mobiles.
+function searchNorm(v) {
+  return String(v == null ? '' : v).toLowerCase()
+    .replace(/[\u064B-\u0652\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/\s+/g, ' ').trim();
+}
+function searchMatch(q, fields) {
+  q = searchNorm(q);
+  if (!q) return true;
+  const hay = searchNorm(fields.join(' '));
+  const digitsHay = fields.map((f) => searchNorm(f).replace(/\D/g, '')).join(' ');
+  const ok = q.split(' ').every((w) => {
+    if (hay.includes(w)) return true;
+    const d = w.replace(/\D/g, '');
+    return d.length >= 3 && d.length === w.length && digitsHay.includes(d);
+  });
+  return ok || hay.replace(/ /g, '').includes(q.replace(/ /g, ''));
+}
+
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 function newRecoveryCode() {
   const b = crypto.getRandomValues(new Uint8Array(12));
@@ -1164,12 +1186,10 @@ const actions = {
     if (a.p_before && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(a.p_before)) query += `&at=lt.${q(a.p_before)}`;
     const emps = await db.select('employees', 'select=id,name,phone,national_id,code,department');
     // Search: name, ID / Iqama, mobile, employee no. or department of the employee
-    const term = String(a.p_q || '').trim().toLowerCase().slice(0, 60);
+    const term = searchNorm(String(a.p_q || '').slice(0, 60));
     let ids = a.p_employee ? [String(a.p_employee)] : null;
     if (term) {
-      const d = digits(term);
-      const hit = emps.filter((e) => [e.name, e.department].some((x) => String(x || '').toLowerCase().includes(term))
-        || (d.length >= 3 && [e.national_id, e.phone, e.code].some((x) => digits(x).includes(d))));
+      const hit = emps.filter((e) => searchMatch(term, [e.name, e.department, e.national_id, e.phone, e.code]));
       const hitIds = hit.map((e) => e.id).filter((id) => !ids || ids.includes(id));
       if (!hitIds.length) return { items: [], next_before: null };
       ids = hitIds;
