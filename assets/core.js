@@ -1,9 +1,10 @@
 /* الفكر الصاعد — shared helpers: API, formatting, UI primitives */
 (function () {
-  // ForgeBase project (https://forgebase.art). The anon key is browser-safe: every table is
-  // locked by row-level security and all reads/writes go through the `api` edge function.
+  // Backend: Cloudflare Worker (cloudflare/worker.js) — every read/write goes through its `api`
+  // endpoint. The old ForgeBase address still works as a relay for apps installed before the move.
+  // `key` is the old ForgeBase anon key (public, harmless); the Worker ignores it.
   const CONFIG = {
-    url: 'https://api.forgebase.art/p/eavvmysvbnldzaevrtki',
+    url: 'https://api.alfikr.workers.dev',
     key: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJmb3JnZWJhc2UiLCJyZWYiOiJlYXZ2bXlzdmJubGR6YWV2cnRraSIsInJvbGUiOiJhbm9uIiwia2lkIjoiNzM2NzI0ZGMtYzE2My00NTUxLWJhMjItZDYyNTVmNjE2OTAwIiwiaWF0IjoxNzk1MzY1MjkzfQ.cIKnLN2Ssm5Mdbb4FETwph0ti1F4n1D2Ly_Epcg5a1M',
   };
   // Formatting locale follows the chosen language (see i18n.js).

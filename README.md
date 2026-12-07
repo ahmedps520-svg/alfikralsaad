@@ -35,19 +35,19 @@ Arabic is the default. A clear **عربي | EN** switch sits on both sign-in scr
 
 The site is plain static HTML, CSS and JS, with no build step. GitHub Pages serves it from the `gh-pages` branch, which `.github/workflows/pages.yml` keeps mirrored from `main`.
 
-The backend is [ForgeBase](https://forgebase.art/docs), project **Alfikr Alsaad** (`eavvmysvbnldzaevrtki`):
+The backend runs on **Cloudflare (free plan)** — a Worker at `https://api.alfikr.workers.dev`, a D1 (SQLite) database `alfikr` and an R2 bucket `alfikr-files`. It is always on and does not depend on any PC.
 
-- The SQLite tables are defined in `forgebase/schema.sql`. Each one has row-level security on and **no policies**, so the public anon key can't read or write them directly.
-- `forgebase/functions/api/index.js` holds the code for the `api` edge function, which is the only way in. It checks employee PINs and the admin password (stored as PBKDF2 hashes) and session tokens (stored as SHA-256 hashes), and rate-limits repeated failed logins. It also refuses any check-in without a real selfie image and a GPS position.
+- `cloudflare/worker.js` is the Worker entry. It runs the shared business logic in `forgebase/functions/api/index.js` (deployed as `api.js`) on top of D1 and R2, and serves photos/PDFs through short-lived signed links (`/files/…`).
+- `cloudflare/deploy.py` deploys it (`CF_API_TOKEN=… python3 cloudflare/deploy.py`). Secrets (`PIN_KEY`, `FILE_KEY`, `EMAIL_API_KEY`, `EMAIL_FROM_ADDRESS`) live only in Cloudflare and are never committed.
+- The tables are defined in `forgebase/schema.sql` (same schema in D1). Nothing is readable from the browser except through the `api` endpoint.
+- The endpoint checks employee PINs and the admin password (PBKDF2 hashes) and session tokens (SHA-256 hashes), and rate-limits repeated failed logins. It also refuses any check-in without a real selfie image and a GPS position.
 - `assets/xlsx.js` writes and reads Excel files in the browser with no external library; `assets/admin-reports.js` builds the Excel exports, the payroll summary, the import and the printed sheets.
-- Recovery emails go through ForgeBase's email API (`EMAIL_API_KEY` project secret). The project sends with ForgeBase's **Platform SMTP** (the Gmail account set in ForgeBase settings); `EMAIL_FROM_ADDRESS` is that mailbox, and the company name is shown as the sender.
-- The admin password and recovery code are stored as PBKDF2 hashes, and repeated wrong attempts are locked out for a while.
-- PINs are stored twice: as a PBKDF2 hash for sign-in, and AES-GCM encrypted (key in the `PIN_KEY` project secret) so the admin can view them.
-- Every print is a row in `punches`, and `attendance` keeps the daily summary.
-- Selfies live in the **private** storage bucket `selfies`, and safety-paper PDFs (built on the phone by `assets/pdf.js`) live in the private bucket `documents`, listed in the `documents` table. The admin dashboard gets signed links that expire after one hour.
+- Emails (sign-in alerts, password-reset codes) are still sent through ForgeBase's email API (`EMAIL_API_KEY`).
+- PINs are stored twice: as a PBKDF2 hash for sign-in, and AES-GCM encrypted (`PIN_KEY`) so the admin can view them.
+- Every print is a row in `punches`, and `attendance` keeps the daily summary. Selfies and medical-excuse PDFs are in R2 under `selfies/` and `documents/`.
 - CORS is limited to `https://ahmedps520-svg.github.io`.
 
-To change the backend, edit `forgebase/functions/api/index.js` and redeploy it from the ForgeBase dashboard (Edge Functions → api), or ask Claude to do it with the ForgeBase MCP.
+The old ForgeBase project (`eavvmysvbnldzaevrtki`) now runs `forgebase/relay/index.js` as its `api` function: it forwards every request to Cloudflare, so apps installed before the move keep working.
 
 ## Live location (during a shift, with consent)
 

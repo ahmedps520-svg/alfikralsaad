@@ -9,7 +9,7 @@
 // check in/out several times a day (e.g. moving between sites); every print is kept in
 // `punches`, and `attendance` holds the daily summary.
 
-const PBKDF2_ITER = 120000;
+let PBKDF2_ITER = 120000; // HASH_ITER (env) overrides it — Cloudflare Workers allow at most 100,000
 const MAX_PHOTO_BYTES = 600 * 1024;
 const MAX_PDF_BYTES = 12 * 1024 * 1024;
 const LOCATION_INTERVAL_S = 90;        // how often the phone shares its location during a shift
@@ -19,6 +19,7 @@ const enc = new TextEncoder();
 class Fail extends Error {
   constructor(code, status = 400) { super(code); this.status = status; }
 }
+export { Fail }; // used by the Cloudflare Worker adapter (cloudflare/worker.js)
 
 /* ───────── helpers ───────── */
 const b64 = (buf) => Buffer.from(buf).toString('base64');
@@ -36,7 +37,9 @@ async function verifySecret(secret, stored) {
   if (!stored || typeof stored !== 'string') return false;
   const [kind, iter, salt, hash] = stored.split('$');
   if (kind !== 'pbkdf2') return false;
-  const got = Buffer.from(await pbkdf2(secret, Buffer.from(salt, 'base64'), Number(iter)));
+  let got;
+  try { got = Buffer.from(await pbkdf2(secret, Buffer.from(salt, 'base64'), Number(iter))); }
+  catch { return false; } // e.g. a hash made with more iterations than this platform supports
   const want = Buffer.from(hash, 'base64');
   if (got.length !== want.length) return false;
   let diff = 0;
@@ -733,9 +736,17 @@ const actions = {
     const active = emps.filter((e) => Number(e.active));
     const working = active.filter((e) => attBy[e.id] && attBy[e.id].last_in);
     // latest point per on-shift employee (one small query each, so no row cap can hide anyone)
-    const pts = await Promise.all(working.map((e) => db.one('locations',
-      `employee_id=eq.${q(e.id)}&work_date=eq.${today}&select=at,lat,lng,accuracy,speed,battery&order=at.desc`)));
-    const ptBy = {}; working.forEach((e, i) => { ptBy[e.id] = pts[i]; });
+    const ptBy = {};
+    if (db.sql) {
+      const rows = await db.sql(`SELECT l.employee_id, l.at, l.lat, l.lng, l.accuracy, l.speed, l.battery FROM locations l
+        JOIN (SELECT employee_id, MAX(at) AS m FROM locations WHERE work_date = ?1 GROUP BY employee_id) x
+          ON x.employee_id = l.employee_id AND x.m = l.at WHERE l.work_date = ?1`, [today]);
+      rows.forEach((p) => { ptBy[p.employee_id] = { at: p.at, lat: p.lat, lng: p.lng, accuracy: p.accuracy, speed: p.speed, battery: p.battery }; });
+    } else {
+      const pts = await Promise.all(working.map((e) => db.one('locations',
+        `employee_id=eq.${q(e.id)}&work_date=eq.${today}&select=at,lat,lng,accuracy,speed,battery&order=at.desc`)));
+      working.forEach((e, i) => { ptBy[e.id] = pts[i]; });
+    }
     const rows = active.map((e) => {
       const r = attBy[e.id];
       let state;
@@ -815,7 +826,7 @@ const actions = {
     const s = await settings(db, true);
     if (!s.sms_token_enc) throw new Fail('sms_not_configured');
     if (!s.sms_sender) throw new Fail('sms_no_sender');
-    const ids = (Array.isArray(a.p_employee_ids) ? a.p_employee_ids : []).map((x) => str(x, 64)).filter(Boolean).slice(0, 300);
+    const ids = (Array.isArray(a.p_employee_ids) ? a.p_employee_ids : []).map((x) => str(x, 64)).filter(Boolean).slice(0, 40);
     if (!ids.length) throw new Fail('missing_fields');
     const today = localParts(s.timezone).date;
     const inList = `(${ids.map((x) => `"${x.replace(/["\\,()]/g, '')}"`).join(',')})`;
@@ -836,16 +847,18 @@ const actions = {
       if (!phone) { out.skipped.push({ id: e.id, name: e.name, reason: 'no_phone' }); continue; }
       queue.push({ e, phone });
     }
-    // a few at a time
+    // a few at a time; every send is logged in one bulk insert at the end
+    const smsRows = [];
     for (let i = 0; i < queue.length; i += 5) {
       await Promise.all(queue.slice(i, i + 5).map(async ({ e, phone }) => {
         const r = await sendSms(db, s, phone, reminderText(s, e, today));
-        await db.insert('sms_log', { id: uuid(), employee_id: e.id, phone, work_date: today, at: nowIso(), kind: 'reminder',
+        smsRows.push({ id: uuid(), employee_id: e.id, phone, work_date: today, at: nowIso(), kind: 'reminder',
           status: r.ok ? 'sent' : 'failed', message_id: r.messageId || null, cost: r.cost || null, error: r.ok ? null : r.error });
         (r.ok ? out.sent : out.failed).push({ id: e.id, name: e.name, error: r.error, cost: r.cost });
       }));
       if (out.failed.some((f) => f.error === 'wrong_token')) break; // no point continuing with a bad token
     }
+    if (smsRows.length) await db.insert('sms_log', smsRows);
     return out;
   },
   // Today screen: who was already reminded today (to show a ✓ next to their name).
@@ -1092,7 +1105,7 @@ const actions = {
   // existing employee by national ID, or by mobile when that employee has no ID yet.
   async admin_import_employees(db, a) {
     await requireAdmin(db, a.p_token);
-    const rows = Array.isArray(a.p_rows) ? a.p_rows.slice(0, 60) : [];
+    const rows = Array.isArray(a.p_rows) ? a.p_rows.slice(0, 45) : [];
     const all = await db.select('employees', 'select=*');
     const jobs = [];
     const results = [];
@@ -1129,8 +1142,13 @@ const actions = {
     const ids = (Array.isArray(a.p_ids) ? a.p_ids : []).map((x) => String(x)).filter((x) => /^[\w-]{1,64}$/.test(x)).slice(0, 500);
     if (!ids.length || !validHm(String(a.p_shift_start)) || !validHm(String(a.p_shift_end))) throw new Fail('missing_fields');
     const patch = { shift_start: String(a.p_shift_start).slice(0, 5), shift_end: String(a.p_shift_end).slice(0, 5) };
-    const done = await pool(ids, 8, (id) => db.update('employees', `id=eq.${q(id)}`, patch));
-    return { ok: true, updated: done.filter((d) => d.ok && d.value && d.value.length).length };
+    let updated = 0;
+    for (let i = 0; i < ids.length; i += 40) { // one update per 40 employees
+      const part = ids.slice(i, i + 40);
+      const rows = await db.update('employees', `id=in.(${part.map((x) => `"${x}"`).join(',')})`, patch);
+      updated += (rows || []).length;
+    }
+    return { ok: true, updated };
   },
 
   // Sets a new PIN (the given one, or a random 4-digit PIN) and signs the employee out everywhere.
@@ -1314,8 +1332,9 @@ export default async function handler(req, ctx) {
     ua: req.headers.get('user-agent') || '',
     ip: (req.headers.get('cf-connecting-ip') || req.headers.get('x-real-ip') || (req.headers.get('x-forwarded-for') || '').split(',')[0] || '').trim(),
   };
+  if (ctx.env && Number(ctx.env.HASH_ITER) > 0) PBKDF2_ITER = Number(ctx.env.HASH_ITER);
   try {
-    return Response.json(await fn(makeDb(ctx), body));
+    return Response.json(await fn((ctx.makeDb || makeDb)(ctx), body));
   } catch (err) {
     if (err instanceof Fail) return Response.json({ message: err.message }, { status: err.status });
     console.error('unhandled', err && err.stack ? err.stack : String(err));
