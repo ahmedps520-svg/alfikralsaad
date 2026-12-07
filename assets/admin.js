@@ -12,7 +12,7 @@
     date: null, overview: null, filter: 'all', deptFilter: '', siteFilter: '', q: '',
     list: null, prints: null, recFrom: null, recTo: null, recEmp: '', recAudit: 'all', recQ: '',
     empQ: '', empDept: '', empStatus: 'all', bulk: false, selected: new Set(), showPins: false, shownPin: null,
-    docs: null, docEmp: '', timer: null,
+    docs: null, docEmp: '', docQ: '', timer: null,
     trk: null, trkFilter: 'working', trkQ: '', trkDept: '', trkSkew: 0, map: null, mapLive: null,
   };
 
@@ -979,11 +979,12 @@
   }
   /* ───────── SAFETY PAPERS (PDFs uploaded by employees) ───────── */
   const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+  let docSeq = 0;
   async function loadDocs(force) {
     try {
       await ensureList();
       if (state.docs && !force) renderDocs(); else view(hero('الأعذار الطبية', 'الأعذار الطبية التي رفعها الموظفون') + skeleton());
-      const res = await call('alfikr_admin_docs', { p_employee: state.docEmp || null, p_limit: 40 });
+      const res = await call('alfikr_admin_docs', { p_employee: state.docEmp || null, p_q: state.docQ.trim() || null, p_limit: 40 });
       state.docs = { items: res.items, next: res.next_before };
       if (state.tab === 'docs') renderDocs();
     } catch (e) { fail(e); }
@@ -991,7 +992,7 @@
   async function moreDocs(btn) {
     F.busy(btn, true);
     try {
-      const res = await call('alfikr_admin_docs', { p_employee: state.docEmp || null, p_limit: 40, p_before: state.docs.next });
+      const res = await call('alfikr_admin_docs', { p_employee: state.docEmp || null, p_q: state.docQ.trim() || null, p_limit: 40, p_before: state.docs.next });
       state.docs.items = state.docs.items.concat(res.items);
       state.docs.next = res.next_before;
       const y = window.scrollY; renderDocs(); window.scrollTo({ top: y });
@@ -1008,13 +1009,32 @@
     view(hero('الأعذار الطبية', 'الأعذار الطبية التي رفعها الموظفون') + `
       <div class="page">
         <div class="card lift">
-          <label class="field" style="margin:0"><span>الموظف</span><select class="input" id="docEmp">${empOpts}</select></label>
+          <div class="search"><input class="input" id="docQ" type="search" list="docNames" placeholder="ابحث باسم الموظف أو الهوية أو الجوال" value="${F.esc(state.docQ)}" autocomplete="off">${F.ICONS.search}
+            <datalist id="docNames">${state.list.employees.map((e) => `<option value="${F.esc(e.name)}">`).join('')}</datalist></div>
+          <label class="field" style="margin:10px 0 0"><span>الموظف</span><select class="input" id="docEmp">${empOpts}</select></label>
         </div>
-        <div style="margin-top:14px">${items.length ? `<div class="list">${rows}</div>` : '<div class="card empty"><div class="ico">📄</div>لا توجد أعذار طبية مرفوعة</div>'}</div>
+        <div style="margin-top:14px">${items.length ? `<div class="list">${rows}</div>` : `<div class="card empty"><div class="ico">📄</div>${state.docQ.trim() ? 'لا توجد نتائج' : 'لا توجد أعذار طبية مرفوعة'}</div>`}</div>
         ${state.docs.next ? '<button class="btn ghost block" id="moreDocs" style="margin-top:14px">تحميل المزيد</button>' : ''}
       </div>`);
     bindRefresh(() => loadDocs(true));
     $('#docEmp').onchange = (ev) => { state.docEmp = ev.target.value; loadDocs(true); };
+    // search as you type (waits until typing pauses; only the newest answer is shown)
+    const dq = $('#docQ');
+    let dqT = null;
+    dq.oninput = () => {
+      clearTimeout(dqT);
+      dqT = setTimeout(async () => {
+        state.docQ = dq.value;
+        const seq = ++docSeq;
+        try {
+          const res = await call('alfikr_admin_docs', { p_employee: state.docEmp || null, p_q: state.docQ.trim() || null, p_limit: 40 });
+          if (seq !== docSeq || state.tab !== 'docs') return;
+          state.docs = { items: res.items, next: res.next_before };
+          const pos = dq.selectionStart; renderDocs();
+          const n = $('#docQ'); n.focus(); n.setSelectionRange(pos, pos);
+        } catch (e) { fail(e); }
+      }, 400);
+    };
     const more = $('#moreDocs'); if (more) more.onclick = () => moreDocs(more);
     document.querySelectorAll('[data-open]').forEach((a) => a.onclick = (ev) => ev.stopPropagation());
     document.querySelectorAll('.item[data-doc]').forEach((it) => it.onclick = () => docDetail(items.find((d) => d.id === it.dataset.doc)));

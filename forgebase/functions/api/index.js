@@ -1207,7 +1207,18 @@ const actions = {
     let query = `select=*&order=created_at.desc&limit=${limit}`;
     if (a.p_employee) query += `&employee_id=eq.${q(String(a.p_employee))}`;
     if (a.p_before && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(a.p_before)) query += `&created_at=lt.${q(a.p_before)}`;
-    const [docs, emps] = await Promise.all([db.select('documents', query), db.select('employees', 'select=id,name,phone')]);
+    // Search by employee name / ID / mobile (same rules as every other search box).
+    const term = searchNorm(String(a.p_q || '').slice(0, 60));
+    let emps = null;
+    if (term) {
+      emps = await db.select('employees', 'select=id,name,phone,national_id,code');
+      const ids = emps.filter((e) => searchMatch(term, [e.name, e.national_id, e.phone, e.code])).map((e) => e.id)
+        .filter((id) => !a.p_employee || id === String(a.p_employee));
+      if (!ids.length) return { items: [], next_before: null };
+      query += ids.length === 1 ? `&employee_id=eq.${q(ids[0])}` : `&employee_id=in.(${ids.map((x) => `"${String(x).replace(/["\\,()]/g, '')}"`).join(',')})`;
+    }
+    const [docs, empList] = await Promise.all([db.select('documents', query), emps ? Promise.resolve(emps) : db.select('employees', 'select=id,name,phone')]);
+    emps = empList;
     const items = await Promise.all(docs.map((d) => docOut(db, d, emps.find((e) => e.id === d.employee_id) || { name: '—' })));
     return { items, next_before: docs.length === limit ? docs[docs.length - 1].created_at : null };
   },

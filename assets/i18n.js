@@ -180,6 +180,7 @@
     'مفتاح تقنيات غير صحيح، انسخه من لوحة تقنيات مرة أخرى': 'The Taqnyat key is wrong — copy it again from the Taqnyat dashboard',
 
     // medical excuses + attendance history
+    'ابحث باسم الموظف أو الهوية أو الجوال': 'Search by employee name, ID or mobile',
     'العذر الطبي': 'Medical excuse',
     'الأعذار': 'Excuses',
     'الأعذار الطبية': 'Medical excuses',
