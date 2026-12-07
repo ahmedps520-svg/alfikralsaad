@@ -100,8 +100,23 @@ async function pool(items, limit, fn) {
 // Returns the delivery status: stored_locally, accepted, delivered, ... (see ForgeBase docs).
 // EMAIL_FROM_ADDRESS (project env var) is the sending mailbox; the company name is shown as the sender.
 async function sendEmail(env, { to, subject, text, html, fromName }) {
-  if (!env.EMAIL_API_KEY) throw new Fail('email_failed', 500);
   const name = String(fromName || '').replace(/[<>"\r\n]/g, '').trim();
+  // Brevo (free email service) when its key is set — does not depend on any PC or Gmail login.
+  // BREVO_SENDER (or EMAIL_FROM_ADDRESS) must be a sender verified in the Brevo account.
+  if (env.BREVO_API_KEY) {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: { 'api-key': env.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({
+        sender: { name: name || 'الفكر الصاعد', email: env.BREVO_SENDER || env.EMAIL_FROM_ADDRESS },
+        to: [{ email: to }], subject, htmlContent: html || undefined, textContent: text || undefined,
+      }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) { console.error('brevo failed', res.status, JSON.stringify(d).slice(0, 300)); throw new Fail('email_failed', 502); }
+    return 'accepted';
+  }
+  if (!env.EMAIL_API_KEY) throw new Fail('email_failed', 500);
   const from = env.EMAIL_FROM_ADDRESS ? (name ? `${name} <${env.EMAIL_FROM_ADDRESS}>` : env.EMAIL_FROM_ADDRESS) : undefined;
   const res = await fetch(`${new URL(env.FORGEBASE_URL).origin}/api/v1/emails`, {
     method: 'POST',
