@@ -928,6 +928,12 @@ const actions = {
   async admin_login(db, a) {
     await checkRate(db, 'admin', 8, 15 * 60e3);
     const s = await settings(db, true);
+    // A password saved before the move to Cloudflare uses more PBKDF2 rounds than Workers can check
+    // (max 100,000): ask for a reset by email instead of reporting a wrong password.
+    const rounds = Number(String(s.admin_pass_hash || '').split('$')[1]) || 0;
+    if (db.env && Number(db.env.HASH_ITER) > 0 && rounds > 100000 && sameUser(a.p_username, s.admin_username)) {
+      throw new Fail('password_reset_needed', 401);
+    }
     const okPass = await verifySecret(String(a.p_password || ''), s.admin_pass_hash);
     if (!okPass || !sameUser(a.p_username, s.admin_username)) {
       await recordFail(db, 'admin');

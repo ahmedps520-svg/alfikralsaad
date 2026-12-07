@@ -514,6 +514,7 @@
     'نسيت كلمة المرور؟': 'Forgot password?',
     'إظهار كلمة المرور': 'Show password',
     'اسم المستخدم أو كلمة المرور غير صحيحة': 'Incorrect username or password',
+    'تم نقل النظام إلى خادم جديد أسرع. اضغط «نسيت كلمة المرور؟» لتعيين كلمة مرور جديدة برمز يصل إلى إيميل الشركة': 'The system has moved to a new, faster server. Tap “Forgot password?” to set a new password with a code sent to the company email.',
     'استرجاع كلمة المرور': 'Recover password',
     'أدخل رمز الاسترداد الذي حفظته من الإعدادات، ثم اختر كلمة مرور جديدة.': 'Enter the recovery code you saved from Settings, then choose a new password.',
     'رمز الاسترداد': 'Recovery code',
