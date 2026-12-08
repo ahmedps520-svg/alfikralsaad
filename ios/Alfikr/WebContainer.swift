@@ -67,7 +67,7 @@ struct WebContainer: UIViewRepresentable {
             let scheme = url.scheme?.lowercased() ?? ""
             if scheme == "about" || scheme == "blob" || scheme == "data" { return decisionHandler(.allow) }
             let host = url.host ?? ""
-            let ours = host == Config.siteHost || host.hasSuffix("forgebase.art")
+            let ours = host == Config.siteHost || host == Config.apiHost || host.hasSuffix("forgebase.art")
             if (scheme == "https" || scheme == "http") && ours { return decisionHandler(.allow) }
             // wa.me, tel:, mailto:, maps, signed PDF links in another tab, …
             if action.navigationType == .linkActivated || !ours {
