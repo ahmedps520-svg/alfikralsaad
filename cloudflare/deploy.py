@@ -17,7 +17,7 @@ D1_ID = '871dad5b-5846-419b-bdb0-72b8ce09c11e'
 R2_BUCKET = 'alfikr-files'
 VARS = {
     'PUBLIC_URL': 'https://api.alfikr.workers.dev',
-    'ALLOWED_ORIGINS': 'https://ahmedps520-svg.github.io',
+    'ALLOWED_ORIGINS': 'https://ahmedps520-svg.github.io,https://projects.mamar.site',
     'HASH_ITER': '10000',  # Workers allow at most 100,000 PBKDF2 iterations; the free plan has ~10 ms CPU
     'FORGEBASE_URL': 'https://api.forgebase.art/p/eavvmysvbnldzaevrtki',  # email delivery only
 }

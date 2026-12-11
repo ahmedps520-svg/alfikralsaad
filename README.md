@@ -4,7 +4,7 @@ A simple, Arabic-first, phone-first attendance app. Employees confirm they arriv
 
 - **Employee app:** `index.html`
 - **Admin dashboard:** `admin.html`
-- **Live site:** https://ahmedps520-svg.github.io/alfikralsaad/
+- **Live site:** https://projects.mamar.site/alfikralsaad/ (the old https://ahmedps520-svg.github.io/alfikralsaad/ link forwards there)
 
 ## Features
 
@@ -45,7 +45,7 @@ The backend runs on **Cloudflare (free plan)** — a Worker at `https://api.alfi
 - Emails (sign-in alerts, password-reset codes) are still sent through ForgeBase's email API (`EMAIL_API_KEY`).
 - PINs are stored twice: as a PBKDF2 hash for sign-in, and AES-GCM encrypted (`PIN_KEY`) so the admin can view them.
 - Every print is a row in `punches`, and `attendance` keeps the daily summary. Selfies and medical-excuse PDFs are in R2 under `selfies/` and `documents/`.
-- CORS is limited to `https://ahmedps520-svg.github.io`.
+- CORS is limited to `https://ahmedps520-svg.github.io` and `https://projects.mamar.site`.
 
 The old ForgeBase project (`eavvmysvbnldzaevrtki`) now runs `forgebase/relay/index.js` as its `api` function: it forwards every request to Cloudflare, so apps installed before the move keep working.
 
