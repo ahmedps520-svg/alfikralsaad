@@ -241,7 +241,7 @@ public class MainActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
             Uri u = req.getUrl();
             String host = u.getHost();
-            if (host != null && (host.equals(Config.SITE_HOST) || host.endsWith("forgebase.art"))) return false;
+            if (host != null && (host.equals(Config.SITE_HOST) || host.equals(Config.OLD_SITE_HOST) || host.endsWith("forgebase.art"))) return false;
             // external links (wa.me, tel:, mailto:, maps) open outside the app
             try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (Exception ignored) {}
             return true;

@@ -6,8 +6,10 @@ public final class Config {
 
     // The employee web app (hosted on GitHub Pages). The Android app is a shell around it
     // plus the background location service.
-    static final String SITE_URL = "https://ahmedps520-svg.github.io/alfikralsaad/";
-    static final String SITE_HOST = "ahmedps520-svg.github.io";
+    static final String SITE_URL = "https://projects.mamar.site/alfikralsaad/";
+    static final String SITE_HOST = "projects.mamar.site";
+    // The old GitHub Pages address still forwards here, so treat it as ours too.
+    static final String OLD_SITE_HOST = "ahmedps520-svg.github.io";
 
     // ForgeBase project API (same values as assets/core.js). The anon key is public and safe:
     // every table is locked by row-level security; all access goes through the `api` function.
