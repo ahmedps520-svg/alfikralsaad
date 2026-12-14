@@ -2,8 +2,10 @@ import Foundation
 
 /// Shared constants — the same site and API the web app and the Android app use.
 enum Config {
-    static let siteURL = URL(string: "https://ahmedps520-svg.github.io/alfikralsaad/")!
-    static let siteHost = "ahmedps520-svg.github.io"
+    static let siteURL = URL(string: "https://projects.mamar.site/alfikralsaad/")!
+    static let siteHost = "projects.mamar.site"
+    // The old GitHub Pages address still forwards here, so treat it as ours too.
+    static let siteHosts: Set<String> = ["projects.mamar.site", "ahmedps520-svg.github.io"]
     // Backend on Cloudflare (same as assets/core.js); it checks the employee's session token.
     static let apiURL = URL(string: "https://api.alfikr.workers.dev/functions/v1/api")!
     static let apiHost = "api.alfikr.workers.dev"
