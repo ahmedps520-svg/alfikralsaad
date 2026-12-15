@@ -504,12 +504,21 @@ def submit(app_id, vid):
                     for x in a:
                         log(f"       · {x.get('code')}: {x.get('detail') or x.get('title')}")
             return False
+    if sub["attributes"].get("state") == "UNRESOLVED_ISSUES":
+        # Apple wants each rejected item marked as resolved before the submission can go back.
+        for it in call("GET", f"/reviewSubmissions/{sub['id']}/items?limit=10").get("data", []):
+            ir = raw("PATCH", f"/reviewSubmissionItems/{it['id']}", {"data": {"type": "reviewSubmissionItems",
+                     "id": it["id"], "attributes": {"resolved": True}}})
+            log(f"Review item {it['attributes'].get('state')} marked resolved: {ir.status_code}")
     r = raw("PATCH", f"/reviewSubmissions/{sub['id']}", {"data": {"type": "reviewSubmissions", "id": sub["id"],
             "attributes": {"submitted": True}}})
     if r.status_code != 200:
         log(f"::error::Apple did not accept the submission yet: {r.status_code}")
         for e in r.json().get("errors", []):
             log(f"   - {e.get('title')}: {e.get('detail')}")
+            for a in ((e.get("meta") or {}).get("associatedErrors") or {}).values():
+                for x in a:
+                    log(f"       · {x.get('code')}: {x.get('detail') or x.get('title')}")
         log("If it mentions App Privacy / data usage: fill in App Store Connect → App Privacy, then run this workflow again.")
         return False
     log("SUBMITTED for App Store review (manual release, unlisted). Next: file the unlisted request at "
