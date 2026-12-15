@@ -657,7 +657,7 @@
     'عدد البصمات': 'Prints',
     'العدد': 'Total',
     'د': 'min',
-    'إعداد: الموارد البشرية': 'Prepared by: Human Resources',
+    'اعتماد: الموارد البشرية': 'Approved by: Human Resources',
     'اعتماد: المدير العام': 'Approved by: General Manager',
 
     // prints: one row per employee per day, employee search

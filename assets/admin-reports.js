@@ -388,10 +388,7 @@
         ${lines.map((l) => `<p>${l}</p>`).join('')}
       </div><div class="p-side">${contact ? `<div class="num">${contact}</div>` : ''}${side.map((x) => `<div>${x}</div>`).join('')}</div></div>`;
   }
-  const printFoot = () => {
-    const gm = A.state.list.settings.gm_phone;
-    return `<div class="p-foot"><div><span>إعداد: الموارد البشرية</span><i></i></div><div><span>اعتماد: المدير العام</span>${gm ? ` <span class="num">(${F.esc(gm)})</span>` : ''}<i></i></div></div>`;
-  };
+  const printFoot = () => `<div class="p-foot"><div><span>اعتماد: الموارد البشرية</span><i></i></div><div><span>اعتماد: المدير العام</span><i></i></div></div>`;
   const kvText = (label, value) => `<span>${label}</span>: <b>${value}</b>`;
 
   async function printDaily(list) {
