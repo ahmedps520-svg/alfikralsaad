@@ -485,7 +485,9 @@ def submit(app_id, vid):
         if st in ("WAITING_FOR_REVIEW", "IN_REVIEW"):
             log(f"Already submitted — Apple status: {st}")
             return True
-    sub = next((sb for sb in subs if sb["attributes"].get("state") == "READY_FOR_REVIEW"), None)
+    # A rejected submission stays open as UNRESOLVED_ISSUES: resubmit that one instead of starting a new one.
+    sub = next((sb for sb in subs if sb["attributes"].get("state") == "UNRESOLVED_ISSUES"), None) or \
+          next((sb for sb in subs if sb["attributes"].get("state") == "READY_FOR_REVIEW"), None)
     if not sub:
         sub = call("POST", "/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": "IOS"},
                    "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}, ok=(201,))["data"]
