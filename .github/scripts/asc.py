@@ -40,7 +40,12 @@ REVIEW_NOTES = (
     "(between check-in and check-out). Background location (UIBackgroundModes: location) is used only while a shift is open; "
     "the blue location indicator is always shown. When the employee checks out, the server replies shift:false and tracking stops.\n"
     "HOW TO TEST: sign in with the demo ID and PIN, tap the big button to check in (selfie + location), and check out the same way.\n"
-    "The admin sees the shift-time locations on a live map in the HR dashboard."
+    "The admin sees the shift-time locations on a live map in the HR dashboard.\n"
+    "FIX SINCE THE LAST REVIEW: the blank white screen came from a change to the web address the app loads. The app only "
+    "kept the old address inside the app, so when it began forwarding to the new one the page was sent out of the app. "
+    "This build loads the new address and keeps both inside the app; it now opens straight to the employee sign-in screen.\n"
+    "DISTRIBUTION: this app is intended for UNLISTED distribution only (employees of one company, on their own devices). "
+    "We are filing an unlisted app distribution request for it, and the version is set to manual release."
 )
 
 
@@ -439,7 +444,7 @@ def set_screenshots(loc_id, lang):
 
 def set_version(app_id, vid):
     patch_adaptive(f"/appStoreVersions/{vid}", "appStoreVersions", vid,
-                   {"copyright": "2026 Alfikr Alsaad Contracting", "releaseType": "AFTER_APPROVAL"}, "version")
+                   {"copyright": "2026 Alfikr Alsaad Contracting", "releaseType": "MANUAL"}, "version")
     have = {x["attributes"]["locale"]: x["id"] for x in
             call("GET", f"/appStoreVersions/{vid}/appStoreVersionLocalizations?limit=50")["data"]}
     for loc, t in LISTING.items():
@@ -505,7 +510,8 @@ def submit(app_id, vid):
             log(f"   - {e.get('title')}: {e.get('detail')}")
         log("If it mentions App Privacy / data usage: fill in App Store Connect → App Privacy, then run this workflow again.")
         return False
-    log("SUBMITTED for App Store review — it goes live automatically once Apple approves it.")
+    log("SUBMITTED for App Store review (manual release, unlisted). Next: file the unlisted request at "
+        f"https://developer.apple.com/contact/request/unlisted-app/ with Apple ID {app_id}.")
     return True
 
 
