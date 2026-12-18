@@ -15,7 +15,7 @@
     const g = (t) => Number((p.find((x) => x.type === t) || {}).value || 0);
     return (g('hour') % 24) * 60 + g('minute');
   }
-  const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: A.state.tz }) : '');
+  const clock = (iso) => (iso ? F.fmtTime(iso, A.state.tz) : ''); // 12-hour: 6:30 ص
   const weekday = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { weekday: 'long', timeZone: 'UTC' });
   // Minutes late for a first check-in; 0 when inside the grace period.
   function lateMinutes(iso, shiftStart, grace) {
@@ -174,7 +174,7 @@
         const mFrom = ym + '-01' < from ? from : ym + '-01';
         const mTo = monthEnd(ym) > to ? to : monthEnd(ym);
         summarize(people, groups, mFrom, mTo).forEach((t) => monthly.push([
-          monthLabel(ym), t.e.code || '', t.e.name, t.e.national_id || '', t.e.department || '', `${t.e.shift_start} - ${t.e.shift_end}`,
+          monthLabel(ym), t.e.code || '', t.e.name, t.e.national_id || '', t.e.department || '', `${F.fmtHM(t.e.shift_start, true)} - ${F.fmtHM(t.e.shift_end, true)}`,
           t.workDays, t.present, t.absent, t.lateDays, hhmm(t.lateMins), decimalHours(t.lateMins), hhmm(t.worked), mFrom, mTo,
         ]));
       }
@@ -204,7 +204,7 @@
       const punches = await allPunches(from, to, s.recEmp);
       const groups = dayGroups(punches);
       const rows = summarize(summaryPeople(groups), groups, from, to).map((t) => [
-        t.e.code || '', t.e.name, t.e.national_id || '', t.e.phone || '', t.e.job_title || '', t.e.department || '', `${t.e.shift_start} - ${t.e.shift_end}`,
+        t.e.code || '', t.e.name, t.e.national_id || '', t.e.phone || '', t.e.job_title || '', t.e.department || '', `${F.fmtHM(t.e.shift_start, true)} - ${F.fmtHM(t.e.shift_end, true)}`,
         from, to, t.workDays, t.present, t.absent, t.lateDays, t.lateMins, hhmm(t.lateMins), decimalHours(t.lateMins),
         hhmm(t.worked), decimalHours(t.worked), hhmm(t.overtime), decimalHours(t.overtime), t.missing]);
       const notes = [
@@ -230,7 +230,7 @@
     if (!list.length) return F.toast('لا توجد نتائج', 'bad');
     X.download(`employees_${F.todayISO(A.state.tz)}.xlsx`, [{
       name: T('الموظفون'), rtl: rtl(), headers: EMP_HEADERS.map(T),
-      rows: list.map((e) => [e.name, e.national_id || '', e.phone || '', e.code || '', e.job_title || '', e.department || '', e.shift_start, e.shift_end, T(e.active ? 'نشط' : 'موقوف'), e.pin || '']),
+      rows: list.map((e) => [e.name, e.national_id || '', e.phone || '', e.code || '', e.job_title || '', e.department || '', F.fmtHM(e.shift_start, true), F.fmtHM(e.shift_end, true), T(e.active ? 'نشط' : 'موقوف'), e.pin || '']),
     }]);
     F.toast('تم تصدير الملف', 'ok');
   }
@@ -274,7 +274,7 @@
   }
   // Excel may hand back a time as a fraction of a day, "8:30", "08:30:00" or "8:30 PM".
   function cleanTime(v) {
-    const s = String(v || '').trim().replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+    const s = String(v || '').replace(/[\u200e\u200f\u2066-\u2069]/g, '').trim().replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
     if (!s) return '';
     if (/^0?\.\d+$/.test(s) || s === '0') { const m = Math.round(Number(s) * 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
     const m = /^(\d{1,2})[:.](\d{2})/.exec(s);
@@ -412,7 +412,7 @@
           .map(([k, v]) => `<span><span>${k}</span> <b class="num">${v}</b></span>`).join('')}</div>
         <table><thead><tr>${['#', 'التاريخ', 'رقم الهوية / الإقامة', 'الاسم', 'القسم', 'الدوام', 'الحضور', 'الانصراف', 'دقائق التأخير', 'مدة العمل', 'الحالة', 'الموقع'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
         ${list.map((r, i) => `<tr><td class="num">${i + 1}</td><td class="num">${s.date}</td><td class="num">${F.esc(r.national_id || r.code || '')}</td><td><b>${F.esc(r.name)}</b></td><td>${F.esc(r.department || '—')}</td>
-          <td class="num">${r.shift_start}–${r.shift_end}</td><td class="num">${r.check_in ? F.fmtTime(r.check_in, tz) : '—'}</td><td class="num">${r.check_in && !r.last_in ? F.fmtTime(r.check_out, tz) : '—'}</td>
+          <td class="num">${F.fmtHM(r.shift_start)} – ${F.fmtHM(r.shift_end)}</td><td class="num">${r.check_in ? F.fmtTime(r.check_in, tz) : '—'}</td><td class="num">${r.check_in && !r.last_in ? F.fmtTime(r.check_out, tz) : '—'}</td>
           <td class="num">${r.check_in ? lateMinutes(r.check_in, r.shift_start, grace) : '—'}</td><td>${r.check_in ? F.fmtDuration(A.workedMs(r)) : '—'}</td><td>${statusText(r)}</td><td>${F.esc(r.in_site || '')}</td></tr>`).join('')}
         </tbody></table>${printFoot()}`);
     } catch (e) { A.fail(e); }

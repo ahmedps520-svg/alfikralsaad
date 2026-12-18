@@ -280,3 +280,9 @@ td.num, th.num { display: table-cell; }
 .hs-date b { font-size: 18px; }
 .hs-date span { font-size: 11px; color: var(--muted); }
 .hs-day.absent .hs-date b { color: var(--bad); }
+
+/* 12-hour time picker (hour · minute · ص/م) */
+.t12, .field > span.t12 { display: flex; align-items: center; gap: 4px; direction: ltr; margin: 0; font-size: inherit; font-weight: inherit; color: inherit; }
+.t12 select { flex: 1 1 0; min-width: 0; padding-inline: 6px; text-align: center; text-align-last: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.t12 .t12-p { flex: 1.1 1 0; }
+.t12 b { opacity: .5; }

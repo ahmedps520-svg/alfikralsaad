@@ -444,7 +444,7 @@
           <div class="ico">${F.ICONS.clock}</div>
           <div style="flex:1">
             <div class="bold">دوام اليوم</div>
-            <div class="muted small"><span class="num">${e.shift_start}</span> – <span class="num">${e.shift_end}</span>${t.in_site ? ' · ' + F.esc(t.in_site) : ''}</div>
+            <div class="muted small"><span class="num">${F.fmtHM(e.shift_start)}</span> – <span class="num">${F.fmtHM(e.shift_end)}</span>${t.in_site ? ' · ' + F.esc(t.in_site) : ''}</div>
           </div>
           ${statusToday}
         </div>
@@ -480,7 +480,7 @@
     const tz = state.me.timezone;
     const tick = () => {
       const n = now();
-      const parts = new Intl.DateTimeFormat(F.LOCALE, { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZone: tz }).formatToParts(n);
+      const parts = new Intl.DateTimeFormat(F.LOCALE, { hour: 'numeric', minute: '2-digit', second: '2-digit', hour12: true, timeZone: tz }).formatToParts(n);
       const g = (t) => (parts.find((p) => p.type === t) || {}).value || '';
       const ct = $('#clockTime');
       if (ct) ct.innerHTML = `${g('hour')}:${g('minute')}<small>${g('dayPeriod')}</small>`;
@@ -817,7 +817,7 @@
         ${kv('الرقم الوظيفي', `<span class="num">${F.esc(e.code)}</span>`)}
         ${kv('الجهة', F.esc(me.company))}
         ${kv('القسم', F.esc(e.department))}
-        ${kv('وقت الدوام', `<span class="num">${e.shift_start} – ${e.shift_end}</span>`)}
+        ${kv('وقت الدوام', `<span class="num">${F.fmtHM(e.shift_start)} – ${F.fmtHM(e.shift_end)}</span>`)}
         ${kv('مهلة التأخير', `${me.grace_minutes} دقيقة`)}
       </div>
       <div class="card">

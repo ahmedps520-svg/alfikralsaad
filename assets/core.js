@@ -85,9 +85,61 @@
   };
 
   /* ── formatting ── */
+  // All times are shown on the 12-hour clock (6:30 ص / 6:30 AM).
   function fmtTime(iso, tz) {
     if (!iso) return '—';
-    return new Date(iso).toLocaleTimeString(L(), { hour: 'numeric', minute: '2-digit', timeZone: tz });
+    return new Date(iso).toLocaleTimeString(L(), { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: tz });
+  }
+  // "HH:MM" (24-hour, as stored) → "6:30 ص" / "6:30 AM"
+  // On screen each time is wrapped in a left-to-right isolate so "7:00 ص – 3:00 م" never gets
+  // scrambled next to Arabic text; plain = true (Excel cells, SMS text) leaves the marks out.
+  function fmtHM(hm, plain) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(hm || ''));
+    if (!m) return hm || '';
+    const h = Number(m[1]) % 24;
+    const pm = h >= 12;
+    const ap = I.lang === 'en' ? (pm ? 'PM' : 'AM') : (pm ? 'م' : 'ص');
+    const t = `${h % 12 || 12}:${m[2]} ${ap}`;
+    return plain ? t : `\u2066${t}\u2069`;
+  }
+  // A 12-hour time picker: hour · minute · ص/م. The value is kept as "HH:MM" in a hidden input
+  // (with the given attributes, e.g. id or name), so forms and code read it like a normal field.
+  function time12(attrs, value) {
+    const m = /^(\d{1,2}):(\d{2})/.exec(String(value || '')) || [0, '8', '00'];
+    const h24 = Number(m[1]) % 24, min = m[2];
+    const h12 = h24 % 12 || 12;
+    const mins = []; for (let i = 0; i < 60; i += 5) mins.push(String(i).padStart(2, '0'));
+    if (!mins.includes(min)) { mins.push(min); mins.sort(); }
+    const en = I.lang === 'en';
+    return `<span class="t12" data-t12><input type="hidden" ${attrs} value="${String(h24).padStart(2, '0')}:${min}">` +
+      `<select class="input t12-h" aria-label="${en ? 'Hour' : 'الساعة'}">${[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((h) => `<option value="${h}"${h === h12 ? ' selected' : ''}>${h}</option>`).join('')}</select>` +
+      `<b>:</b><select class="input t12-m" aria-label="${en ? 'Minute' : 'الدقيقة'}">${mins.map((x) => `<option${x === min ? ' selected' : ''}>${x}</option>`).join('')}</select>` +
+      `<select class="input t12-p" aria-label="${en ? 'AM / PM' : 'صباحاً / مساءً'}"><option value="am"${h24 < 12 ? ' selected' : ''}>${en ? 'AM' : 'ص'}</option><option value="pm"${h24 >= 12 ? ' selected' : ''}>${en ? 'PM' : 'م'}</option></select></span>`;
+  }
+  function bindTime12(root) {
+    root.querySelectorAll('[data-t12]').forEach((w) => {
+      if (w.dataset.bound) return; w.dataset.bound = '1';
+      const hid = w.querySelector('input'), [sh, sm, sp] = w.querySelectorAll('select');
+      const write = () => {
+        const h = (Number(sh.value) % 12) + (sp.value === 'pm' ? 12 : 0);
+        hid.value = `${String(h).padStart(2, '0')}:${sm.value}`;
+        hid.dispatchEvent(new Event('input', { bubbles: true }));
+        hid.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      [sh, sm, sp].forEach((s) => s.addEventListener('change', write));
+    });
+  }
+  // After code sets the hidden value (e.g. a preset button), show it in the selects.
+  function syncTime12(hid) {
+    const w = hid && hid.closest('[data-t12]');
+    const m = w && /^(\d{1,2}):(\d{2})/.exec(hid.value);
+    if (!m) return;
+    const [sh, sm, sp] = w.querySelectorAll('select');
+    const h = Number(m[1]) % 24;
+    sh.value = String(h % 12 || 12);
+    if (![...sm.options].some((o) => o.value === m[2])) sm.add(new Option(m[2], m[2]));
+    sm.value = m[2];
+    sp.value = h >= 12 ? 'pm' : 'am';
   }
   function fmtDate(d, opts) {
     const date = typeof d === 'string' && d.length === 10 ? new Date(d + 'T12:00:00Z') : new Date(d);
@@ -294,7 +346,7 @@
 
   window.Fikr = {
     get LOCALE() { return L(); }, get lang() { return I.lang; }, T: I.T, langSwitch: (x) => (I.switchHtml ? I.switchHtml(x) : ''),
-    CONFIG, rpc, errorText, store, fmtTime, fmtDate, fmtHijri, fmtDuration, fmtClock, todayISO, addDays,
+    CONFIG, rpc, errorText, store, fmtTime, fmtHM, time12, bindTime12, syncTime12, fmtDate, fmtHijri, fmtDuration, fmtClock, todayISO, addDays,
     initials, esc, statusPill, STATUS, toast, sheet, confirmSheet, busy, countUp, vibrate, distanceM, ICONS, native, APP_LINKS, norm, match,
   };
 })();

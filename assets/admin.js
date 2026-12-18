@@ -284,8 +284,8 @@
   function reminderLink(r) {
     const date = F.fmtDate(state.date, { year: 'numeric' });
     const text = F.lang === 'en'
-      ? `Hello ${r.name},\nA reminder to check in today (${date}). Your shift starts at ${r.shift_start}.\nPlease check in, or let us know if you have an excuse.\n— ${state.company}`
-      : `السلام عليكم ${r.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${date})، فدوامك يبدأ الساعة ${r.shift_start}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${state.company}`;
+      ? `Hello ${r.name},\nA reminder to check in today (${date}). Your shift starts at ${F.fmtHM(r.shift_start, true)}.\nPlease check in, or let us know if you have an excuse.\n— ${state.company}`
+      : `السلام عليكم ${r.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${date})، فدوامك يبدأ الساعة ${F.fmtHM(r.shift_start, true)}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${state.company}`;
     return waLink(r.phone, text);
   }
 
@@ -338,7 +338,7 @@
         ${avatar(r)}
         <div class="meta"><div class="t">${F.esc(r.name)}</div>
           <div class="s">${r.in_site ? '📍 ' + F.esc(r.in_site) : F.esc(r.department || r.national_id || r.phone || '')}</div></div>
-        <div class="times">${r.check_in ? `حضور <b class="num">${F.fmtTime(r.check_in, tz)}</b><br>انصراف <b class="num">${r.last_in ? '—' : F.fmtTime(r.check_out, tz)}</b>` : `<span class="num">${r.shift_start}</span>`}</div>
+        <div class="times">${r.check_in ? `حضور <b class="num">${F.fmtTime(r.check_in, tz)}</b><br>انصراف <b class="num">${r.last_in ? '—' : F.fmtTime(r.check_out, tz)}</b>` : `<span class="num">${F.fmtHM(r.shift_start)}</span>`}</div>
         ${smsOn ? `<button type="button" class="wa-btn sms-btn ${done ? 'done' : ''}" data-sms="${r.id}" data-stop aria-label="تذكير SMS" title="${done ? 'تم إرسال التذكير اليوم' : 'تذكير SMS'}">${done ? '✓' : 'SMS'}</button>` : ''}
         ${wa ? `<a class="wa-btn" href="${F.esc(wa)}" target="_blank" rel="noopener" data-stop aria-label="تذكير واتساب" title="تذكير واتساب">${F.ICONS.whatsapp}</a>` : ''}
         ${pill}
@@ -486,7 +486,7 @@
       <div style="flex:1"><h3 style="margin:0">${F.esc(r.name)}</h3><div class="muted small">${F.esc(r.job_title || '')} <span class="code-tag num">${F.esc(r.national_id || r.phone || r.code)}</span></div></div>${F.statusPill(r.check_in ? r.status : 'absent')}</div>
       <div id="dayPrints">${r.check_in ? '<div class="proofs"><div class="skel" style="aspect-ratio:1"></div><div class="skel" style="aspect-ratio:1"></div></div>' : '<div class="card empty" style="box-shadow:none"><div class="ico">🕒</div>لم يسجّل حضوره في هذا اليوم</div>'}</div>
       <div class="card" style="box-shadow:none;margin-top:14px">
-        <div class="kv"><span class="k">الدوام</span><span class="v num">${r.shift_start} – ${r.shift_end}</span></div>
+        <div class="kv"><span class="k">الدوام</span><span class="v num">${F.fmtHM(r.shift_start)} – ${F.fmtHM(r.shift_end)}</span></div>
         <div class="kv"><span class="k">مدة العمل</span><span class="v">${r.check_in ? F.fmtDuration(workedMs(r)) : '—'}</span></div>
         ${r.phone ? `<div class="kv"><span class="k">الجوال</span><span class="v num">${F.esc(r.phone)}</span></div>` : ''}
       </div>
@@ -535,7 +535,7 @@
       <div class="avatar" ${e.active ? '' : 'style="filter:grayscale(1);opacity:.6"'}>${F.esc(F.initials(e.name))}</div>
       <div class="meta"><div class="t">${F.esc(e.name)} ${e.active ? '' : '<span class="pill mute">موقوف</span>'}</div>
         <div class="s">${e.national_id ? `🪪 <span class="num">${F.esc(e.national_id)}</span>` : '<span class="need-id">أضف رقم الهوية</span>'}${e.phone ? ` · 📱 <span class="num">${F.esc(e.phone)}</span>` : ''}</div>
-        <div class="s">🕒 <span class="num">${e.shift_start}–${e.shift_end}</span>${[e.job_title, e.department].filter(Boolean).length ? ' · ' + F.esc([e.job_title, e.department].filter(Boolean).join(' · ')) : ''}</div></div>
+        <div class="s">🕒 <span class="num">${F.fmtHM(e.shift_start)} – ${F.fmtHM(e.shift_end)}</span>${[e.job_title, e.department].filter(Boolean).length ? ' · ' + F.esc([e.job_title, e.department].filter(Boolean).join(' · ')) : ''}</div></div>
       ${state.bulk ? '' : `<button class="pin-chip" data-pin="${e.id}" aria-label="الرمز السري"><span class="tiny muted">الرمز</span> <b class="num">${pinText(e)}</b> ${e.pin ? F.ICONS.eye : ''}</button>
       <button class="icon-btn sm" data-reset="${e.id}" aria-label="إعادة تعيين الرمز السري" title="إعادة تعيين الرمز السري">${F.ICONS.key}</button>`}
     </div>`).join('');
@@ -611,11 +611,11 @@
   const hoursCard = (a, b) => `<div class="hours-card">
       <div class="row between"><b>أوقات الدوام</b><span class="pill info" id="hLen">${shiftLength(a, b)}</span></div>
       <div class="form-row" style="margin-top:12px">
-        <label class="field"><span>بداية الدوام</span><input class="input time-big" type="time" id="hStart" value="${a}"></label>
-        <label class="field"><span>نهاية الدوام</span><input class="input time-big" type="time" id="hEnd" value="${b}"></label>
+        <label class="field"><span>بداية الدوام</span>${F.time12('id="hStart"', a)}</label>
+        <label class="field"><span>نهاية الدوام</span>${F.time12('id="hEnd"', b)}</label>
       </div>
       <div class="tiny muted" style="margin:-4px 0 8px">اختيار سريع</div>
-      <div class="chips" id="hPresets">${SHIFT_PRESETS.map(([x, y]) => `<button type="button" class="chip ${x === a && y === b ? 'active' : ''}" data-a="${x}" data-b="${y}"><span class="num">${x}–${y}</span></button>`).join('')}</div>
+      <div class="chips" id="hPresets">${SHIFT_PRESETS.map(([x, y]) => `<button type="button" class="chip ${x === a && y === b ? 'active' : ''}" data-a="${x}" data-b="${y}"><span class="num">${F.fmtHM(x)} – ${F.fmtHM(y)}</span></button>`).join('')}</div>
       <p class="tiny muted" style="margin:8px 0 0">يُحسب التأخير من بداية الدوام بعد مهلة التأخير المحددة في الإعدادات.</p>
     </div>`;
   function bindHours(el) {
@@ -624,8 +624,9 @@
       len.textContent = shiftLength(start.value, end.value);
       el.querySelectorAll('#hPresets .chip').forEach((c) => c.classList.toggle('active', c.dataset.a === start.value && c.dataset.b === end.value));
     };
+    F.bindTime12(el);
     start.oninput = end.oninput = sync;
-    el.querySelectorAll('#hPresets .chip').forEach((c) => c.onclick = () => { start.value = c.dataset.a; end.value = c.dataset.b; sync(); F.vibrate(8); });
+    el.querySelectorAll('#hPresets .chip').forEach((c) => c.onclick = () => { start.value = c.dataset.a; end.value = c.dataset.b; F.syncTime12(start); F.syncTime12(end); sync(); F.vibrate(8); });
     return { start, end };
   }
 
@@ -755,8 +756,8 @@
         </div>
         <label class="field"><span>الرقم الوظيفي (اختياري)</span><input class="input ltr" name="code" inputmode="numeric" value="${F.esc(e.code || '')}" placeholder="يُولَّد تلقائياً"></label>
         <div class="form-row">
-          <label class="field"><span>بداية الدوام</span><input class="input" type="time" name="shift_start" value="${e.shift_start}"></label>
-          <label class="field"><span>نهاية الدوام</span><input class="input" type="time" name="shift_end" value="${e.shift_end}"></label>
+          <label class="field"><span>بداية الدوام</span>${F.time12('name="shift_start"', e.shift_start)}</label>
+          <label class="field"><span>نهاية الدوام</span>${F.time12('name="shift_end"', e.shift_end)}</label>
         </div>
         <div class="toggle-row"><div><div class="bold">حساب نشط</div><div class="tiny muted">إيقاف الحساب يمنع الموظف من تسجيل الدخول</div></div>
           <label class="switch"><input type="checkbox" name="active" ${e.active ? 'checked' : ''}><i></i></label></div>
@@ -764,6 +765,7 @@
         ${emp ? `<button class="btn soft-danger block" type="button" id="empDel" style="margin-top:10px">${F.ICONS.trash} حذف الموظف</button>` : ''}
       </form>`, (el, close) => {
       const form = $('#empForm', el);
+      F.bindTime12(el);
       form.onsubmit = async (ev) => {
         ev.preventDefault();
         const raw = Object.fromEntries(new FormData(form).entries());
@@ -1121,9 +1123,9 @@
   function stateLine(r, tz) {
     if (r.state === 'working') return `${F.T('يعمل منذ')} <span class="num">${F.fmtTime(r.last_in, tz)}</span>${r.status === 'late' ? ` · <span class="txt-warn">${F.T('متأخر')}</span>` : ''}`;
     if (r.state === 'done') return `${F.T('انصرف')} <span class="num">${F.fmtTime(r.check_out, tz)}</span>`;
-    if (r.state === 'not_yet') return `${F.T('يبدأ دوامه')} <span class="num">${F.esc(r.shift_start)}</span>`;
+    if (r.state === 'not_yet') return `${F.T('يبدأ دوامه')} <span class="num">${F.esc(F.fmtHM(r.shift_start))}</span>`;
     if (r.state === 'weekend') return F.T('يوم إجازة');
-    return `${F.T('لم يسجل حضوراً')} · ${F.T('الدوام')} <span class="num">${F.esc(r.shift_start)}</span>`;
+    return `${F.T('لم يسجل حضوراً')} · ${F.T('الدوام')} <span class="num">${F.esc(F.fmtHM(r.shift_start))}</span>`;
   }
   const STATE_CLS = { working: 'ok', done: 'info', not_yet: 'mute', weekend: 'mute', absent: 'bad' };
 
@@ -1401,7 +1403,7 @@
     const thisYear = Number(today.slice(0, 4));
     const v = { year: thisYear, month: 0, from: '', to: '', custom: false };
     F.sheet(`<div class="row" style="margin-bottom:12px"><div class="avatar">${F.esc(F.initials(e.name))}</div>
-        <div style="flex:1"><h3 style="margin:0">${F.esc(e.name)}</h3><div class="muted small"><span class="num">${F.esc(e.national_id || e.phone || '')}</span> · ${F.T('الدوام')} <span class="num">${F.esc(e.shift_start)}–${F.esc(e.shift_end)}</span></div></div></div>
+        <div style="flex:1"><h3 style="margin:0">${F.esc(e.name)}</h3><div class="muted small"><span class="num">${F.esc(e.national_id || e.phone || '')}</span> · ${F.T('الدوام')} <span class="num">${F.esc(F.fmtHM(e.shift_start))} – ${F.esc(F.fmtHM(e.shift_end))}</span></div></div></div>
       <div class="chips" id="hsYears">
         <button class="chip" data-y="${thisYear}">${F.T('السنة الحالية')} <b class="num">${thisYear}</b></button>
         <button class="chip" data-y="${thisYear - 1}">${F.T('السنة الماضية')} <b class="num">${thisYear - 1}</b></button>
@@ -1515,7 +1517,7 @@
   // The exact text the server sends (shown as a preview before sending).
   function reminderPreview(r) {
     const day = new Date((state.date || F.todayISO(state.tz)) + 'T12:00:00Z').toLocaleDateString('ar-u-ca-gregory-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-    return `السلام عليكم ${r.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${day})، فدوامك يبدأ الساعة ${r.shift_start}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${state.company || 'الفكر الصاعد'}`;
+    return `السلام عليكم ${r.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${day})، فدوامك يبدأ الساعة ${F.fmtHM(r.shift_start, true)}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${state.company || 'الفكر الصاعد'}`;
   }
   function smsReminderSheet(people) {
     const one = people.length === 1;
@@ -1524,7 +1526,7 @@
       <p class="muted small" style="margin-top:-4px">${one ? F.esc(people[0].name) + ' · <span class="num">' + F.esc(people[0].phone || '') + '</span>' : 'الغائبون الذين بدأ دوامهم ولم يُذكَّروا اليوم'}</p>
       ${again ? '<div class="notice warn" style="margin-bottom:10px">تم إرسال تذكير لهذا الموظف اليوم. الإرسال مرة أخرى يُحسب من رصيدك.</div>' : ''}
       <div class="sms-preview">${F.esc(reminderPreview(people[0])).replace(/\n/g, '<br>')}</div>
-      ${one ? '' : `<div class="list" style="margin-top:10px;max-height:180px;overflow:auto">${people.map((r) => `<div class="item"><div class="meta"><div class="t">${F.esc(r.name)}</div><div class="s num">${F.esc(r.phone)} · ${F.esc(r.shift_start)}</div></div></div>`).join('')}</div>`}
+      ${one ? '' : `<div class="list" style="margin-top:10px;max-height:180px;overflow:auto">${people.map((r) => `<div class="item"><div class="meta"><div class="t">${F.esc(r.name)}</div><div class="s num">${F.esc(r.phone)} · ${F.esc(F.fmtHM(r.shift_start))}</div></div></div>`).join('')}</div>`}
       <button class="btn block" id="smsGo" style="margin-top:14px">${F.ICONS.mail} إرسال</button>
       <button class="btn ghost block" data-close style="margin-top:10px">إلغاء</button>`, (el, close) => {
       $('#smsGo', el).onclick = async (ev) => {

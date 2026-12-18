@@ -143,7 +143,7 @@ const MAIL_FONT = "Tahoma,'Segoe UI',Arial,sans-serif";
 const MAIL_C = { brand: '#0f766e', ink: '#10201e', muted: '#62746f', line: '#e3ebe9', bg: '#eef3f2', gold: '#d9a13b' };
 function mailTime(s) {
   try {
-    return new Intl.DateTimeFormat('ar-u-ca-gregory-nu-latn', { timeZone: s.timezone || 'Asia/Riyadh', dateStyle: 'full', timeStyle: 'short' }).format(new Date());
+    return new Intl.DateTimeFormat('ar-u-ca-gregory-nu-latn', { timeZone: s.timezone || 'Asia/Riyadh', dateStyle: 'full', timeStyle: 'short', hour12: true }).format(new Date());
   } catch { return new Date().toISOString().slice(0, 16).replace('T', ' '); }
 }
 // rows: [label, value] pairs shown as a small details table.
@@ -287,11 +287,18 @@ function intlPhone(phone) {
   if (/^5\d{8}$/.test(d)) return '966' + d;
   return d.length >= 11 && d.length <= 15 ? d : null;
 }
+// "06:30" → "6:30 ص" (12-hour clock, as shown everywhere else)
+function hm12(hm) {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(hm || ''));
+  if (!m) return hm || '';
+  const h = Number(m[1]) % 24;
+  return `${h % 12 || 12}:${m[2]} ${h >= 12 ? 'م' : 'ص'}`;
+}
 // The reminder text, exactly as HR asked for it.
 function reminderText(s, e, date) {
   const day = new Intl.DateTimeFormat('ar-u-ca-gregory-nu-latn', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(date + 'T12:00:00Z'));
-  return `السلام عليكم ${e.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${day})، فدوامك يبدأ الساعة ${e.shift_start}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${s.company_name || 'الفكر الصاعد'}`;
+  return `السلام عليكم ${e.name}،\nنذكّرك بتسجيل بصمة الحضور اليوم (${day})، فدوامك يبدأ الساعة ${hm12(e.shift_start)}.\nنرجو التسجيل أو إفادتنا إن كان لديك عذر.\n— ${s.company_name || 'الفكر الصاعد'}`;
 }
 async function sendSms(db, s, phone, body) {
   const r = await taqnyat(db, s, 'POST', '/v1/messages', { recipients: [Number(phone)], body, sender: s.sms_sender });
