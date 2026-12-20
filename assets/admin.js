@@ -299,7 +299,7 @@
     const pct = total ? Math.round((present / total) * 100) : 0;
     const C = 2 * Math.PI * 48;
     const isToday = state.date === o.today;
-    const counts = { all: total, present, in: rows.filter((r) => r.last_in).length, late, absent, out };
+    const counts = { all: total, present, in: rows.filter((r) => r.last_in).length, late, absent, out, housing: rows.filter(rowHousing).length };
     const sites = Array.from(new Set(rows.map((r) => (r.in_site || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
     if (state.siteFilter && !sites.includes(state.siteFilter)) state.siteFilter = '';
 
@@ -310,6 +310,7 @@
       if (state.filter === 'in' && !r.last_in) return false;
       if (state.filter === 'late' && r.status !== 'late') return false;
       if (state.filter === 'absent' && b !== 'absent') return false;
+      if (state.filter === 'housing' && !rowHousing(r)) return false;
       if (state.filter === 'out' && b !== 'out') return false;
       if (!deptMatch(r, state.deptFilter)) return false;
       if (state.siteFilter && (r.in_site || '').trim() !== state.siteFilter) return false;
@@ -326,6 +327,7 @@
     }).join('');
 
     const chips = [['all', 'الكل'], ['present', 'حاضر'], ['in', 'في العمل'], ['late', 'متأخر'], ['absent', 'غائب'], ['out', 'انصرف']]
+      .concat(counts.housing ? [['housing', '🏠 من السكن']] : [])
       .map(([k, l]) => `<button class="chip ${state.filter === k ? 'active' : ''}" data-f="${k}">${l}<b>${counts[k]}</b></button>`).join('');
 
     const items = filtered.map((r, i) => {
@@ -334,10 +336,12 @@
       const wa = b === 'absent' && isToday ? reminderLink(r) : '';
       const smsOn = b === 'absent' && isToday && smsReady() && r.phone;
       const done = smsOn && state.reminded && state.reminded.has(r.id);
-      return `<div class="item tap" data-id="${r.id}" style="animation-delay:${Math.min(i, 14) * 30}ms">
+      const house = rowHousing(r);
+      return `<div class="item tap ${house ? 'housing' : ''}" data-id="${r.id}" style="animation-delay:${Math.min(i, 14) * 30}ms">
         ${avatar(r)}
         <div class="meta"><div class="t">${F.esc(r.name)}</div>
-          <div class="s">${r.in_site ? '📍 ' + F.esc(r.in_site) : F.esc(r.department || r.national_id || r.phone || '')}</div></div>
+          <div class="s">${r.in_site ? '📝 ' + F.esc(r.in_site) : F.esc(r.department || r.national_id || r.phone || '')}</div>
+          ${house ? `<div class="flags">${housingFlag(house)}</div>` : ''}</div>
         <div class="times">${r.check_in ? `حضور <b class="num">${F.fmtTime(r.check_in, tz)}</b><br>انصراف <b class="num">${r.last_in ? '—' : F.fmtTime(r.check_out, tz)}</b>` : `<span class="num">${F.fmtHM(r.shift_start)}</span>`}</div>
         ${smsOn ? `<button type="button" class="wa-btn sms-btn ${done ? 'done' : ''}" data-sms="${r.id}" data-stop aria-label="تذكير SMS" title="${done ? 'تم إرسال التذكير اليوم' : 'تذكير SMS'}">${done ? '✓' : 'SMS'}</button>` : ''}
         ${wa ? `<a class="wa-btn" href="${F.esc(wa)}" target="_blank" rel="noopener" data-stop aria-label="تذكير واتساب" title="تذكير واتساب">${F.ICONS.whatsapp}</a>` : ''}
@@ -470,11 +474,12 @@
   // One print as a card: live selfie, type, time, site, GPS accuracy and a map link.
   function printCard(p, withDate) {
     const tz = state.tz;
-    return `<div class="proof">
+    return `<div class="proof ${p.housing ? 'housing' : ''}">
       ${p.photo_url ? `<a class="proof-img" href="${F.esc(p.photo_url)}" target="_blank" rel="noopener"><img src="${F.esc(p.photo_url)}" alt="${p.type === 'in' ? 'صورة الحضور' : 'صورة الانصراف'}" loading="lazy"></a>` : '<div class="proof-img"><span>لا توجد صورة</span></div>'}
       <div class="proof-meta">${typePill(p.type)} <span class="num bold">${F.fmtTime(p.at, tz)}</span>
         ${withDate ? `<div class="tiny muted">${F.fmtDate(p.work_date, { year: 'numeric' })}</div>` : ''}
-        ${p.site ? `<div class="tiny">📍 ${F.esc(p.site)}</div>` : ''}
+        ${p.housing ? `<div class="house-note">${F.esc(housingText(p.housing))} <span>(${p.housing.metres} م)</span></div>` : ''}
+        ${p.site ? `<div class="tiny muted">📝 <span>ملاحظة الموظف</span>: ${F.esc(p.site)}</div>` : ''}
         <div>${mapLink(p.lat, p.lng)}${p.accuracy != null ? ` <span class="tiny muted">±${p.accuracy} م</span>` : ''}</div>
       </div></div>`;
   }
@@ -484,6 +489,7 @@
     const wa = !r.check_in ? reminderLink(r) : '';
     F.sheet(`<div class="row" style="margin-bottom:14px">${avatar(r)}
       <div style="flex:1"><h3 style="margin:0">${F.esc(r.name)}</h3><div class="muted small">${F.esc(r.job_title || '')} <span class="code-tag num">${F.esc(r.national_id || r.phone || r.code)}</span></div></div>${F.statusPill(r.check_in ? r.status : 'absent')}</div>
+      ${rowHousing(r) ? `<div class="house-banner">${F.esc(housingText(rowHousing(r)))}</div>` : ''}
       <div id="dayPrints">${r.check_in ? '<div class="proofs"><div class="skel" style="aspect-ratio:1"></div><div class="skel" style="aspect-ratio:1"></div></div>' : '<div class="card empty" style="box-shadow:none"><div class="ico">🕒</div>لم يسجّل حضوره في هذا اليوم</div>'}</div>
       <div class="card" style="box-shadow:none;margin-top:14px">
         <div class="kv"><span class="k">الدوام</span><span class="v num">${F.fmtHM(r.shift_start)} – ${F.fmtHM(r.shift_end)}</span></div>
@@ -832,6 +838,11 @@
     return ids;
   }
   const isWeakGps = (p) => p.accuracy != null && Number(p.accuracy) > WEAK_GPS_M;
+  // Staff-housing flag (server marks any selfie within 100 m of a housing in Settings).
+  const housingText = (h) => (h ? `🏠 بصمة من ${h.name}` : '');
+  const housingFlag = (h) => (h ? `<span class="flag house">${F.esc(housingText(h))}</span>` : '');
+  const rowHousing = (r) => r.in_housing || r.out_housing || null;
+  const isOffDay = (d) => new Set((state.list && state.list.settings.weekend_days) || []).has(new Date(d + 'T12:00:00Z').getUTCDay());
 
   const printQuery = (extra) => Object.assign({ p_from: state.recFrom || null, p_to: state.recTo || null, p_employee: state.recEmp || null, p_q: state.recQ.trim() || null, p_limit: 60 }, extra || {});
   // One row per employee per day: all of that day's prints, oldest first, newest days on top.
@@ -857,6 +868,11 @@
       g.minutes = Math.max(0, mins);
       g.missingOut = g.last.type === 'in' && g.work_date < today;
       g.weak = g.prints.some(isWeakGps);
+      const hp = g.prints.find((p) => p.housing);
+      g.housing = hp ? hp.housing : null;
+      const e = state.list && state.list.employees.find((x) => x.id === g.employee_id);
+      g.late = g.firstIn && e && e.shift_start && !isOffDay(g.work_date) ? lateOf(g.firstIn.at, e.shift_start, Number(state.list.settings.grace_minutes) || 0) : 0;
+      g.shift = e ? e.shift_start : null;
       g.photo = (g.firstIn || g.prints[0]).photo_url;
       return g;
     }).sort((a, b) => (a.work_date === b.work_date ? (a.last.at < b.last.at ? 1 : -1) : a.work_date < b.work_date ? 1 : -1));
@@ -865,6 +881,7 @@
   let printsSeq = 0;
   async function loadRecords(force, quiet) {
     const seq = ++printsSeq; // only the latest request may draw (searches can overlap)
+    if (force) state.absent = null;
     try {
       await ensureList();
       // show the last list straight away (or a placeholder), then refresh it
@@ -886,30 +903,107 @@
       const y = window.scrollY; renderPrints(); window.scrollTo({ top: y });
     } catch (e) { fail(e); F.busy(btn, false); }
   }
+  // Absent days for the prints page: working days in the chosen range with no print at all.
+  // Range = the chosen dates (default: the last 7 days), never after today, at most 62 days.
+  // Today counts only once the employee's shift + grace has passed.
+  function absentRange() {
+    const today = F.todayISO(state.tz);
+    let to = state.recTo && state.recTo < today ? state.recTo : today;
+    let from = state.recFrom || F.addDays(to, -6);
+    let capped = false;
+    if (F.addDays(from, 61) < to) { from = F.addDays(to, -61); capped = true; }
+    return { from, to, capped };
+  }
+  const shortDate = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const absentKey = () => [state.recFrom, state.recTo, state.recEmp, state.recQ.trim()].join('|');
+  async function loadAbsent() {
+    const key = absentKey();
+    if (state.absent && state.absent.key === key) return;
+    const { from, to, capped } = absentRange();
+    if (from > to) { state.absent = { key, from, to, capped, rows: [] }; return; }
+    let all = [], before = null;
+    for (let i = 0; i < 30; i++) {
+      const res = await call('alfikr_admin_punches', { p_from: from, p_to: to, p_employee: state.recEmp || null, p_q: state.recQ.trim() || null, p_limit: 500, p_photos: false, p_before: before });
+      all = all.concat(res.items); before = res.next_before;
+      if (!before) break;
+    }
+    const seen = new Set(all.map((p) => p.employee_id + '|' + p.work_date));
+    const today = F.todayISO(state.tz), grace = Number(state.list.settings.grace_minutes) || 0;
+    const nowMin = localMin(new Date().toISOString());
+    const q = state.recQ.trim();
+    const people = state.list.employees.filter((e) => e.active !== false && e.active !== 0
+      && (!state.recEmp || e.id === state.recEmp) && (!q || F.match(q, [e.name, e.department, e.national_id, e.phone, e.code])));
+    const rows = [];
+    for (let d = to; d >= from; d = F.addDays(d, -1)) {
+      if (isOffDay(d)) continue;
+      people.forEach((e) => {
+        const joined = e.created_at ? new Intl.DateTimeFormat('en-CA', { timeZone: state.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(e.created_at)) : from;
+        if (d < joined || seen.has(e.id + '|' + d)) return;
+        if (d === today && (!e.shift_start || nowMin <= hmMin(e.shift_start) + grace)) return;
+        rows.push({ d, e });
+      });
+    }
+    if (absentKey() === key) state.absent = { key, from, to, capped, rows };
+  }
   function renderPrints() {
     const all = state.prints.items;
     const days = groupDays(all);
     const missingCount = days.filter((g) => g.missingOut).length;
     const weakCount = days.filter((g) => g.weak).length;
-    const shown = days.filter((g) => (state.recAudit === 'weak' ? g.weak : state.recAudit === 'missing' ? g.missingOut : true));
+    const lateCount = days.filter((g) => g.late).length;
+    const houseCount = days.filter((g) => g.housing).length;
+    const audit = state.recAudit;
+    const absentMode = audit === 'absent';
+    const ab = absentMode && state.absent && state.absent.key === absentKey() ? state.absent : null;
+    let shown = days.filter((g) => (audit === 'weak' ? g.weak : audit === 'missing' ? g.missingOut : audit === 'late' ? g.late : audit === 'housing' ? g.housing : true));
+    if (audit === 'late') shown = shown.slice().sort((a, b) => (a.work_date === b.work_date ? b.late - a.late : a.work_date < b.work_date ? 1 : -1));
     const people = new Set(shown.map((g) => g.employee_id)).size;
     const totalMins = shown.reduce((sum, g) => sum + g.minutes, 0);
+    const totalLate = shown.reduce((sum, g) => sum + (g.late || 0), 0);
     const empOpts = '<option value="">كل الموظفين</option>' + state.list.employees.map((e) => `<option value="${e.id}" ${e.id === state.recEmp ? 'selected' : ''}>${F.esc(e.name)}</option>`).join('');
     const presets = datePresets();
+    const more = state.prints.next ? '+' : '';
     let lastDate = null;
-    const rows = shown.map((g, i) => {
-      let head = '';
-      if (g.work_date !== lastDate) { lastDate = g.work_date; head = `<div class="item day-head">${F.fmtDate(g.work_date, { year: 'numeric' })}</div>`; }
+    const dayHead = (d) => { if (d === lastDate) return ''; lastDate = d; return `<div class="item day-head">${F.fmtDate(d, { year: 'numeric' })}</div>`; };
+    const rows = absentMode ? '' : shown.map((g, i) => {
+      const head = dayHead(g.work_date);
       const sites = Array.from(new Set(g.prints.map((p) => (p.site || '').trim()).filter(Boolean)));
-      const flags = (g.missingOut ? '<span class="flag">نسي الانصراف</span>' : '') + (g.weak ? '<span class="flag">GPS ضعيف</span>' : '');
-      return head + `<div class="item tap day-row" data-day="${F.esc(g.key)}" style="animation-delay:${Math.min(i % 40, 14) * 25}ms">
+      const flags = housingFlag(g.housing)
+        + (g.late ? `<span class="flag late">متأخر <b class="num">${hm(g.late)}</b> · <span>الدوام</span> ${F.fmtHM(g.shift, true)}</span>` : '')
+        + (g.missingOut ? '<span class="flag">نسي الانصراف</span>' : '') + (g.weak ? '<span class="flag">GPS ضعيف</span>' : '');
+      return head + `<div class="item tap day-row ${g.housing ? 'housing' : ''}" data-day="${F.esc(g.key)}" style="animation-delay:${Math.min(i % 40, 14) * 25}ms">
         ${g.photo ? `<div class="avatar photo sq"><img src="${F.esc(g.photo)}" alt="" loading="lazy"></div>` : `<div class="avatar sq">${F.esc(F.initials(g.name))}</div>`}
         <div class="meta"><div class="t">${F.esc(g.name)}</div>
           <div class="pchips">${g.prints.map(printChip).join('')}</div>
-          ${sites.length ? `<div class="s">📍 ${F.esc(sites.join(' · '))}</div>` : ''}
+          ${sites.length ? `<div class="s">📝 ${F.esc(sites.join(' · '))}</div>` : ''}
           ${flags ? `<div class="flags">${flags}</div>` : ''}</div>
         <div class="day-total"><b>${g.minutes ? F.fmtDuration(g.minutes * 60000) : '—'}</b><span class="tiny muted">${g.prints.length} <span>بصمة</span></span></div></div>`;
     }).join('');
+    const absentRows = ab ? ab.rows.map(({ d, e }, i) => dayHead(d) + `<div class="item tap absent-row" data-emp="${e.id}" style="animation-delay:${Math.min(i % 40, 14) * 25}ms">
+        <div class="avatar sq">${F.esc(F.initials(e.name))}</div>
+        <div class="meta"><div class="t">${F.esc(e.name)}</div>
+          <div class="s"><span class="num">${F.esc(e.national_id || e.phone || '')}</span>${e.department ? ' · ' + F.esc(e.department) : ''}</div></div>
+        <div class="day-total"><span class="pill bad">غائب</span><span class="tiny muted">${F.fmtHM(e.shift_start, true)}</span></div></div>`).join('') : '';
+    const absentPeople = ab ? new Set(ab.rows.map((x) => x.e.id)).size : 0;
+    const stats = absentMode
+      ? `<div><div class="k">أيام الغياب</div><div class="v">${ab ? ab.rows.length.toLocaleString(F.LOCALE) : '…'}</div></div>
+         <div><div class="k">الموظفون</div><div class="v">${ab ? absentPeople.toLocaleString(F.LOCALE) : '…'}</div></div>
+         <div><div class="k">الفترة</div><div class="v small">${ab ? `${shortDate(ab.from)} – ${shortDate(ab.to)}` : '…'}</div></div>`
+      : audit === 'late'
+        ? `<div><div class="k">أيام التأخير</div><div class="v">${shown.length.toLocaleString(F.LOCALE)}${more}</div></div>
+           <div><div class="k">الموظفون</div><div class="v">${people.toLocaleString(F.LOCALE)}</div></div>
+           <div><div class="k">إجمالي التأخير</div><div class="v num">${hm(totalLate)}</div></div>`
+        : `<div><div class="k">أيام العمل المعروضة</div><div class="v">${shown.length.toLocaleString(F.LOCALE)}${more && audit === 'all' ? '+' : ''}</div></div>
+           <div><div class="k">الموظفون</div><div class="v">${people.toLocaleString(F.LOCALE)}</div></div>
+           <div><div class="k">ساعات العمل</div><div class="v">${Math.round(totalMins / 60).toLocaleString(F.LOCALE)}</div></div>`;
+    const emptyText = absentMode ? 'لا يوجد غياب في هذه الفترة 🎉' : audit === 'late' ? 'لا يوجد متأخرون في هذه الفترة' : audit === 'housing' ? 'لا توجد بصمات من سكن الموظفين' : (state.recQ.trim() ? 'لا يوجد موظف بهذا البحث له بصمات في هذه الفترة' : 'لا توجد بصمات');
+    const list = absentMode
+      ? (!ab ? skeleton() : ab.rows.length ? `<div class="list">${absentRows}</div>` : `<div class="card empty"><div class="ico">✅</div>${emptyText}</div>`)
+      : (shown.length ? `<div class="list">${rows}</div>` : `<div class="card empty"><div class="ico">🗂️</div>${emptyText}</div>`);
+    const note = absentMode && ab
+      ? `<p class="tiny muted" style="margin:10px 4px 0">أيام العمل بدون أي بصمة${state.recFrom ? '' : ' خلال آخر ٧ أيام (اختر التاريخ لفترة أخرى)'}${ab.capped ? ' — أقصى مدة ٦٢ يوماً' : ''}. لا تُحسب أيام العطلة، ولا اليوم قبل بداية الدوام.</p>`
+      : audit === 'late' ? `<p class="tiny muted" style="margin:10px 4px 0">التأخير = وقت أول حضور − بداية الدوام (بعد مهلة ${Number(state.list.settings.grace_minutes) || 0} دقيقة).</p>` : '';
+    const chip = (id, label, n) => `<button class="chip ${audit === id ? 'active' : ''}" data-audit="${id}">${label}<b>${n}</b></button>`;
     view(hero('كل البصمات', 'سطر واحد لكل موظف في كل يوم') + `
       <div class="page">
         <div class="card lift">
@@ -929,25 +1023,27 @@
         <div class="search" style="margin-top:12px"><input class="input" id="rq" type="search" list="rqNames" placeholder="ابحث عن موظف بالاسم أو الهوية أو الجوال" value="${F.esc(state.recQ)}" autocomplete="off">${F.ICONS.search}
           <datalist id="rqNames">${state.list.employees.map((e) => `<option value="${F.esc(e.name)}">`).join('')}</datalist></div>
         <div class="chips" style="margin:10px 0 0">
-          <button class="chip ${state.recAudit === 'all' ? 'active' : ''}" data-audit="all">الكل<b>${days.length}${state.prints.next ? '+' : ''}</b></button>
-          <button class="chip ${state.recAudit === 'missing' ? 'active' : ''}" data-audit="missing">نسي الانصراف<b>${missingCount}</b></button>
-          <button class="chip ${state.recAudit === 'weak' ? 'active' : ''}" data-audit="weak">GPS ضعيف<b>${weakCount}</b></button>
+          ${chip('all', 'الكل', days.length + more)}
+          ${chip('late', 'المتأخرين', lateCount + more)}
+          ${chip('absent', 'الغياب', ab ? ab.rows.length : '…')}
+          ${houseCount ? chip('housing', '🏠 من السكن', houseCount + more) : ''}
+          ${chip('missing', 'نسي الانصراف', missingCount)}
+          ${chip('weak', 'GPS ضعيف', weakCount)}
         </div>
-        <div class="card"><div class="stats3">
-          <div><div class="k">أيام العمل المعروضة</div><div class="v">${shown.length.toLocaleString(F.LOCALE)}${state.prints.next && state.recAudit === 'all' ? '+' : ''}</div></div>
-          <div><div class="k">الموظفون</div><div class="v">${people.toLocaleString(F.LOCALE)}</div></div>
-          <div><div class="k">ساعات العمل</div><div class="v">${Math.round(totalMins / 60).toLocaleString(F.LOCALE)}</div></div>
-        </div></div>
-        <div style="margin-top:14px">${shown.length ? `<div class="list">${rows}</div>` : `<div class="card empty"><div class="ico">🗂️</div>${state.recQ.trim() ? 'لا يوجد موظف بهذا البحث له بصمات في هذه الفترة' : 'لا توجد بصمات'}</div>`}</div>
-        ${state.prints.next ? `<button class="btn ghost block" id="morePrints" style="margin-top:14px">تحميل المزيد</button>` : (shown.length ? '<p class="tiny muted center" style="margin-top:14px">— نهاية السجل —</p>' : '')}
+        <div class="card"><div class="stats3">${stats}</div></div>
+        ${note}
+        <div style="margin-top:14px">${list}</div>
+        ${!absentMode && state.prints.next ? `<button class="btn ghost block" id="morePrints" style="margin-top:14px">تحميل المزيد</button>` : (!absentMode && shown.length ? '<p class="tiny muted center" style="margin-top:14px">— نهاية السجل —</p>' : '')}
       </div>`);
-    bindRefresh(() => loadRecords(true));
+    bindRefresh(() => { state.absent = null; loadRecords(true); });
     document.querySelectorAll('[data-preset]').forEach((b) => b.onclick = () => {
       const pr = presets.find((x) => x.id === b.dataset.preset);
       state.recFrom = pr.from; state.recTo = pr.to; state.recEmp = $('#re').value;
       loadRecords(true);
     });
     document.querySelectorAll('[data-audit]').forEach((b) => b.onclick = () => { state.recAudit = b.dataset.audit; renderPrints(); });
+    // The absent list needs every print in the range, so it is worked out on its own.
+    if (absentMode && !ab) loadAbsent().then(() => { if (state.tab === 'records' && state.recAudit === 'absent') renderPrints(); }, fail);
     // Employee search: asks the server (all dates in the range), a moment after typing stops.
     let typing = null;
     const rq = $('#rq');
@@ -968,14 +1064,17 @@
     $('#rXlsx').onclick = (ev) => { readFilters(); A.reports.exportAttendance(ev.currentTarget); };
     $('#rPayroll').onclick = (ev) => { readFilters(); A.reports.exportPayroll(ev.currentTarget); };
     $('#rPrint').onclick = (ev) => { readFilters(); A.reports.printPrints(ev.currentTarget); };
-    const more = $('#morePrints'); if (more) more.onclick = () => moreprints(more);
+    const moreBtn = $('#morePrints'); if (moreBtn) moreBtn.onclick = () => moreprints(moreBtn);
     document.querySelectorAll('.day-row').forEach((it) => it.onclick = () => printDayDetail(shown.find((g) => g.key === it.dataset.day)));
+    document.querySelectorAll('.absent-row').forEach((it) => it.onclick = () => { const e = state.list.employees.find((x) => x.id === it.dataset.emp); if (e) historySheet(e); });
   }
   // Every print of one employee on one day, with photos and map links.
   function printDayDetail(g) {
     F.sheet(`<div class="row between" style="margin-bottom:12px"><div><h3 style="margin:0">${F.esc(g.name)}</h3>
       <div class="muted small">${F.fmtDate(g.work_date, { year: 'numeric' })} · <span class="num">${F.esc(g.national_id || g.phone || '')}</span></div></div>
       <div class="day-total"><b>${g.minutes ? F.fmtDuration(g.minutes * 60000) : '—'}</b><span class="tiny muted">مدة العمل</span></div></div>
+      ${g.housing ? `<div class="house-banner">${F.esc(housingText(g.housing))}</div>` : ''}
+      ${g.late ? `<div class="kv"><span class="k">التأخير</span><span class="v"><b class="num bad-text">${hm(g.late)}</b> <span class="tiny muted">(${F.T('الدوام')} ${F.fmtHM(g.shift, true)})</span></span></div>` : ''}
       <div class="proofs">${g.prints.map((p) => printCard(p)).join('')}</div>
       <button class="btn ghost block" data-close style="margin-top:14px">إغلاق</button>`);
   }
@@ -1599,6 +1698,21 @@
   }
   // Day names, Sunday (0) … Saturday (6), in the current language.
   const dayName = (i, style) => new Date(Date.UTC(2024, 0, 7 + i)).toLocaleDateString(F.LOCALE, { weekday: style || 'long', timeZone: 'UTC' });
+  const housingRow = (h) => `<div class="form-row house-row">
+      <label class="field"><span>اسم السكن</span><input class="input" data-h="name" maxlength="60" placeholder="سكن مكة" value="${F.esc((h && h.name) || '')}"></label>
+      <label class="field"><span>الإحداثيات</span><input class="input ltr num" data-h="pos" inputmode="decimal" placeholder="21.457132, 39.806806" value="${h ? `${h.lat}, ${h.lng}` : ''}"></label>
+      <button type="button" class="icon-btn" data-h-del aria-label="حذف" title="حذف">${F.ICONS.trash}</button></div>`;
+  // Reads the housing rows; throws a message for a row that is half filled or has bad coordinates.
+  function readHousing() {
+    return Array.from(document.querySelectorAll('#housing .house-row')).map((row) => {
+      const name = $('[data-h=name]', row).value.trim();
+      const pos = $('[data-h=pos]', row).value.trim();
+      if (!name && !pos) return null;
+      const m = pos.match(/(-?\d{1,2}(?:\.\d+)?)\s*[,،\s]\s*(-?\d{1,3}(?:\.\d+)?)/);
+      if (!name || !m) throw new Error(F.T('اكتب اسم السكن وإحداثياته بالشكل: 21.457132, 39.806806'));
+      return { name, lat: Number(m[1]), lng: Number(m[2]) };
+    }).filter(Boolean);
+  }
   function renderSettings() {
     const s = state.list.settings;
     const tzs = TIMEZONES.includes(s.timezone) ? TIMEZONES : [s.timezone].concat(TIMEZONES);
@@ -1623,6 +1737,10 @@
           <div class="field"><span>أيام العطلة الأسبوعية</span>
             <div class="chips days" id="weekend">${[0, 1, 2, 3, 4, 5, 6].map((d) => `<button type="button" class="chip ${weekend.has(d) ? 'active' : ''}" data-day="${d}">${dayName(d)}</button>`).join('')}</div></div>
           <p class="tiny muted" style="margin:-6px 0 14px">لا تُحسب أيام العطلة غياباً في ملخص الرواتب.</p>
+          <h3 style="margin-top:18px">🏠 سكن الموظفين</h3>
+          <p class="tiny muted" style="margin:-4px 0 10px">أي بصمة (صورة حضور أو انصراف) على بعد <span class="num">${s.housing_radius_m || 100}</span> متر أو أقل من السكن تظهر لك باللون الأحمر. الصق الإحداثيات من خرائط Google، مثال: <span class="num">21.457132, 39.806806</span></p>
+          <div id="housing">${(s.housing || []).map(housingRow).join('')}</div>
+          <button type="button" class="btn ghost block" id="addHousing" style="margin:4px 0 14px">+ إضافة سكن</button>
           <h3 style="margin-top:18px">حساب المسؤول</h3>
           <label class="field"><span>اسم مستخدم لوحة التحكم</span><input class="input ltr" name="admin_username" autocapitalize="none" spellcheck="false" value="${F.esc(s.admin_username || '')}"></label>
           <button class="btn block" id="setSave" type="submit">حفظ الإعدادات</button>
@@ -1683,12 +1801,16 @@
         else F.toast('تم إرسال رسالة تجريبية، تحقق من صندوق الوارد', 'ok');
       } catch (e) { fail(e); } finally { F.busy(tm, false); }
     };
+    const bindHousing = () => document.querySelectorAll('[data-h-del]').forEach((b) => b.onclick = () => b.closest('.house-row').remove());
+    bindHousing();
+    $('#addHousing').onclick = () => { $('#housing').insertAdjacentHTML('beforeend', housingRow(null)); bindHousing(); $('#housing .house-row:last-child [data-h=name]').focus(); };
     $('#setForm').onsubmit = async (ev) => {
       ev.preventDefault();
       const p = Object.fromEntries(new FormData(ev.target).entries());
       p.admin_username = p.admin_username.trim();
       p.company_email = p.company_email.trim();
       p.weekend_days = Array.from(document.querySelectorAll('#weekend .chip.active')).map((c) => Number(c.dataset.day));
+      try { p.housing = readHousing(); } catch (e) { return F.toast(e.message, 'bad'); }
       const emailChanged = p.company_email !== (s.company_email || '');
       const save = async (btn, currentPassword) => {
         if (currentPassword) p.current_password = currentPassword;

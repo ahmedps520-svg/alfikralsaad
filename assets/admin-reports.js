@@ -26,11 +26,14 @@
   const localDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: A.state.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
   const hhmm = (mins) => { const m = Math.max(0, Math.round(mins)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
   const decimalHours = (mins) => Math.round((Math.max(0, mins) / 60) * 100) / 100;
+  // Where the selfie was really taken (GPS), linked to the map. Staff housing is named and marked.
+  // The employee's own typed note is kept in its own column, never shown as the location.
   const sitePlace = (p) => {
-    if (!p) return '';
-    const text = (p.site || '').trim() || (p.lat != null ? `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}` : '');
-    return p.lat != null && text ? { text, url: `https://maps.google.com/?q=${p.lat},${p.lng}` } : text;
+    if (!p || p.lat == null) return '';
+    const text = p.housing ? `🏠 ${p.housing.name}` : `${Number(p.lat).toFixed(5)}, ${Number(p.lng).toFixed(5)}`;
+    return { text, url: `https://maps.google.com/?q=${p.lat},${p.lng}` };
   };
+  const housingNote = (h) => (h ? `${T('بصمة من')} ${h.name}` : '');
 
   // Every print in the chosen range, oldest first (photo links are skipped, so this is fast).
   async function allPunches(from, to, employee) {
@@ -85,6 +88,7 @@
         missingOut: last.type === 'in' && g.work_date < today,
         weak: g.punches.some(A.isWeakGps),
         sites: Array.from(new Set(g.punches.map((p) => (p.site || '').trim()).filter(Boolean))),
+        housing: (g.punches.find((p) => p.housing) || {}).housing || null,
       };
     });
   }
@@ -143,6 +147,30 @@
 
   const printsText = (g) => g.punches.map((p) => `${T(p.type === 'in' ? 'حضور' : 'انصراف')} ${clock(p.at)}`).join(' · ');
   const rowNotes = (r) => [r.missingOut ? 'نسي الانصراف' : '', r.weak ? 'GPS ضعيف' : ''].filter(Boolean);
+  // Every note for a day row, translated: housing first (it matters most), then the audit notes and the employee's text.
+  const rowNotesText = (r) => [housingNote(r.housing)].concat(rowNotes(r).map(T), r.sites.length ? [`${T('ملاحظة الموظف')}: ${r.sites.join(' · ')}`] : []).filter(Boolean).join(' · ');
+  // Absent days: working days in [from, to] with no print, from the day the employee was added.
+  // Today counts only once the shift (plus the grace period) has started; the Excel file leaves today
+  // out, like the monthly totals beside it.
+  function absentDays(people, groups, from, to, includeToday = true) {
+    const s = A.state, today = F.todayISO(s.tz);
+    const grace = Number(s.list.settings.grace_minutes) || 0;
+    const weekend = new Set(s.list.settings.weekend_days || []);
+    const seen = new Set(groups.map((g) => g.employee_id + '|' + g.work_date));
+    const nowMin = localMinutes(new Date().toISOString());
+    const out = [];
+    for (let d = from; d <= to && (includeToday ? d <= today : d < today); d = F.addDays(d, 1)) {
+      if (weekend.has(new Date(d + 'T12:00:00Z').getUTCDay())) continue;
+      people.forEach((e) => {
+        if (!e.active && !groups.some((g) => g.employee_id === e.id)) return;
+        const joined = e.created_at ? localDate(e.created_at) : from;
+        if (d < joined || seen.has(e.id + '|' + d)) return;
+        if (d === today && (!e.shift_start || nowMin <= toMin(e.shift_start) + grace)) return;
+        out.push({ d, e });
+      });
+    }
+    return out;
+  }
 
   /* ───────── Excel: attendance ───────── */
   async function exportAttendance(btn) {
@@ -157,18 +185,25 @@
       const daily = dayRows(punches).map((r) => [
         r.g.work_date, weekday(r.g.work_date), r.g.name, r.e.national_id || '', r.e.phone || '', r.e.department || '',
         printsText(r.g), r.firstIn ? clock(r.firstIn.at) : '', sitePlace(r.firstIn), r.lastOut ? clock(r.lastOut.at) : '', sitePlace(r.lastOut),
-        r.minutes ? hhmm(r.minutes) : '', r.late == null ? '' : r.late, r.g.punches.length, rowNotes(r).map(T).join(' · '),
+        r.minutes ? hhmm(r.minutes) : '', r.late == null ? '' : r.late, r.g.punches.length, rowNotesText(r),
+      ]);
+      const late = dayRows(punches).filter((r) => r.late).map((r) => [
+        r.g.work_date, weekday(r.g.work_date), r.g.name, r.e.national_id || '', r.e.department || '', F.fmtHM(r.e.shift_start, true),
+        clock(r.firstIn.at), hhmm(r.late), r.late, housingNote(r.housing),
       ]);
       const raw = punches.map((p) => {
         const e = emps.get(p.employee_id) || {};
         return [p.work_date, weekday(p.work_date), clock(p.at), p.name, e.national_id || p.national_id || '', e.phone || p.phone || '', e.department || '',
-          T(p.type === 'in' ? 'حضور' : 'انصراف'), sitePlace(p), p.lat != null ? Number(p.lat) : '', p.lng != null ? Number(p.lng) : '', p.accuracy != null ? Number(p.accuracy) : ''];
+          T(p.type === 'in' ? 'حضور' : 'انصراف'), sitePlace(p), p.lat != null ? Number(p.lat) : '', p.lng != null ? Number(p.lng) : '', p.accuracy != null ? Number(p.accuracy) : '',
+          housingNote(p.housing), (p.site || '').trim()];
       });
       // Monthly totals per employee (one row per employee per month in the chosen period).
       const groups = dayGroups(punches);
       const from = s.recFrom || punches[0].work_date.slice(0, 8) + '01'; // whole months when no start date is chosen
       const to = s.recTo && s.recTo < today ? s.recTo : today;
       const people = summaryPeople(groups);
+      const absent = absentDays(people, groups, from, to, false).sort((a, b) => (a.d === b.d ? String(a.e.name).localeCompare(String(b.e.name), 'ar') : a.d < b.d ? -1 : 1))
+        .map(({ d, e }) => [d, weekday(d), e.name, e.national_id || '', e.phone || '', e.department || '', `${F.fmtHM(e.shift_start, true)} - ${F.fmtHM(e.shift_end, true)}`]);
       const monthly = [];
       for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = F.addDays(monthEnd(ym), 1).slice(0, 7)) {
         const mFrom = ym + '-01' < from ? from : ym + '-01';
@@ -184,8 +219,12 @@
             'أيام التأخير', 'ساعات التأخير (س:د)', 'ساعات التأخير (عشري)', 'ساعات العمل (س:د)', 'من', 'إلى'].map(T) },
         { name: T('الحضور والانصراف'), rtl: rtl(), rows: daily, widths: [12, 11, 26, 15, 14, 16, 46, 10, 26, 10, 26, 12, 11, 10, 22],
           headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'البصمات', 'أول حضور', 'موقع الحضور', 'آخر انصراف', 'موقع الانصراف', 'مدة العمل (س:د)', 'دقائق التأخير', 'عدد البصمات', 'ملاحظات'].map(T) },
+        { name: T('المتأخرين'), rtl: rtl(), rows: late, widths: [12, 11, 26, 15, 16, 12, 12, 14, 12, 22],
+          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'بداية الدوام', 'أول حضور', 'مدة التأخير (س:د)', 'دقائق التأخير', 'ملاحظات'].map(T) },
+        { name: T('الغياب'), rtl: rtl(), rows: absent, widths: [12, 11, 26, 15, 14, 16, 18],
+          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'الدوام'].map(T) },
         { name: T('كل البصمات'), rtl: rtl(), rows: raw,
-          headers: ['التاريخ', 'يوم الأسبوع', 'الوقت', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'النوع', 'الموقع', 'خط العرض', 'خط الطول', 'الدقة (م)'].map(T) },
+          headers: ['التاريخ', 'يوم الأسبوع', 'الوقت', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'النوع', 'الموقع', 'خط العرض', 'خط الطول', 'الدقة (م)', 'سكن الموظفين', 'ملاحظة الموظف'].map(T) },
       ]);
       F.toast('تم تصدير الملف', 'ok');
     } catch (e) { A.fail(e); } finally { F.busy(btn, false); }
@@ -413,9 +452,29 @@
         <table><thead><tr>${['#', 'التاريخ', 'رقم الهوية / الإقامة', 'الاسم', 'القسم', 'الدوام', 'الحضور', 'الانصراف', 'دقائق التأخير', 'مدة العمل', 'الحالة', 'الموقع'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
         ${list.map((r, i) => `<tr><td class="num">${i + 1}</td><td class="num">${s.date}</td><td class="num">${F.esc(r.national_id || r.code || '')}</td><td><b>${F.esc(r.name)}</b></td><td>${F.esc(r.department || '—')}</td>
           <td class="num">${F.fmtHM(r.shift_start)} – ${F.fmtHM(r.shift_end)}</td><td class="num">${r.check_in ? F.fmtTime(r.check_in, tz) : '—'}</td><td class="num">${r.check_in && !r.last_in ? F.fmtTime(r.check_out, tz) : '—'}</td>
-          <td class="num">${r.check_in ? lateMinutes(r.check_in, r.shift_start, grace) : '—'}</td><td>${r.check_in ? F.fmtDuration(A.workedMs(r)) : '—'}</td><td>${statusText(r)}</td><td>${F.esc(r.in_site || '')}</td></tr>`).join('')}
+          <td class="num">${r.check_in ? lateMinutes(r.check_in, r.shift_start, grace) : '—'}</td><td>${r.check_in ? F.fmtDuration(A.workedMs(r)) : '—'}</td><td>${statusText(r)}</td><td>${r.in_housing || r.out_housing ? `<b class="p-bad">🏠 ${F.esc((r.in_housing || r.out_housing).name)}</b>` : F.esc(r.in_site || '')}</td></tr>`).join('')}
         </tbody></table>${printFoot()}`);
     } catch (e) { A.fail(e); }
+  }
+
+  // Printed list of absent days (the «الغياب» filter on the prints page): the chosen dates,
+  // or the last 7 days when none are chosen, at most 62 days.
+  async function printAbsent() {
+    const s = A.state, today = F.todayISO(s.tz);
+    const to = s.recTo && s.recTo < today ? s.recTo : today;
+    let from = s.recFrom || F.addDays(to, -6);
+    if (F.addDays(from, 61) < to) from = F.addDays(to, -61);
+    const groups = dayGroups(await allPunches(from, to, s.recEmp));
+    const rows = absentDays(summaryPeople(groups), groups, from, to);
+    if (!rows.length) return F.toast('لا يوجد غياب في هذه الفترة', 'ok');
+    const people = new Set(rows.map((x) => x.e.id)).size;
+    printHtml(printHead('<span>كشف الغياب</span>',
+      [`<span>من</span> <span class="num">${from}</span> <span>إلى</span> <span class="num">${to}</span>`],
+      [kvText('تاريخ الطباعة', `<span class="num">${today}</span>`), kvText('أيام الغياب', `<span class="num">${rows.length}</span>`), kvText('الموظفون', `<span class="num">${people}</span>`)]) + `
+      <table><thead><tr>${['#', 'التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'الدوام'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map(({ d, e }, i) => `<tr><td class="num">${i + 1}</td><td class="num">${d}</td><td>${weekday(d)}</td><td><b>${F.esc(e.name)}</b></td><td class="num">${F.esc(e.national_id || '')}</td>
+        <td class="num">${F.esc(e.phone || '')}</td><td>${F.esc(e.department || '—')}</td><td class="num">${F.fmtHM(e.shift_start)} – ${F.fmtHM(e.shift_end)}</td></tr>`).join('')}
+      </tbody></table>${printFoot()}`);
   }
 
   async function printPrints(btn) {
@@ -423,8 +482,9 @@
     try {
       const s = A.state;
       await A.ensureList();
+      if (s.recAudit === 'absent') return await printAbsent();
       const punches = await allPunches(s.recFrom, s.recTo, s.recEmp);
-      const rows = dayRows(punches).filter((r) => (s.recAudit === 'weak' ? r.weak : s.recAudit === 'missing' ? r.missingOut : true));
+      const rows = dayRows(punches).filter((r) => (s.recAudit === 'weak' ? r.weak : s.recAudit === 'missing' ? r.missingOut : s.recAudit === 'late' ? r.late : s.recAudit === 'housing' ? r.housing : true));
       if (!rows.length) return F.toast('لا توجد بصمات في هذه الفترة', 'bad');
       if (rows.length > 2000) return F.toast('الفترة كبيرة جداً للطباعة، اختر فترة أقصر أو استخدم تصدير Excel', 'bad');
       const today = F.todayISO(s.tz);
@@ -443,7 +503,7 @@
         ${rows.map((r, i) => `<tr><td class="num">${i + 1}</td><td class="num">${r.g.work_date}</td><td>${weekday(r.g.work_date)}</td><td><b>${F.esc(r.g.name)}</b></td>
           <td class="num">${F.esc(r.e.national_id || '')}</td><td>${F.esc(r.e.department || '—')}</td><td class="p-prints">${r.g.punches.map(chip).join(' ')}</td>
           <td class="num">${r.firstIn ? clock(r.firstIn.at) : '—'}</td><td class="num">${r.lastOut ? clock(r.lastOut.at) : '—'}</td><td class="num">${r.minutes ? hhmm(r.minutes) : '—'}</td>
-          <td class="num">${r.late == null ? '—' : r.late}</td><td>${F.esc(r.sites.join(' · ') || '—')}</td><td>${rowNotes(r).map((x) => `<span>${x}</span>`).join(' · ')}</td></tr>`).join('')}
+          <td class="num">${r.late == null ? '—' : r.late}</td><td>${r.housing ? `<b class="p-bad">🏠 ${F.esc(r.housing.name)}</b>` : F.esc(r.sites.join(' · ') || '—')}</td><td>${rowNotes(r).map((x) => `<span>${x}</span>`).join(' · ')}</td></tr>`).join('')}
         </tbody></table>${printFoot()}`);
     } catch (e) { A.fail(e); } finally { F.busy(btn, false); }
   }

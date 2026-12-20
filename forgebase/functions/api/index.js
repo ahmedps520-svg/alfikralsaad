@@ -546,20 +546,47 @@ async function employeeRow(db, p, cur, all) {
 }
 const EMP_COLS = 'id,code,national_id,phone_key';
 
+// Staff housing (Settings → سكن الموظفين): a selfie taken within HOUSING_RADIUS_M metres of one
+// is flagged red for the admin. Stored in settings.housing as JSON [{name, lat, lng}].
+const HOUSING_RADIUS_M = 100;
+function housingList(s) {
+  try {
+    const list = JSON.parse((s && s.housing) || '[]');
+    return Array.isArray(list) ? list.filter((h) => h && Number.isFinite(Number(h.lat)) && Number.isFinite(Number(h.lng))) : [];
+  } catch { return []; }
+}
+function metresBetween(lat1, lng1, lat2, lng2) {
+  const R = 6371000, rad = Math.PI / 180;
+  const a = Math.sin(((lat2 - lat1) * rad) / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lng2 - lng1) * rad) / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+// The housing a point is at ({name, metres}), or null.
+function housingAt(list, lat, lng) {
+  if (lat == null || lng == null || !list.length) return null;
+  let best = null;
+  for (const h of list) {
+    const m = metresBetween(Number(lat), Number(lng), Number(h.lat), Number(h.lng));
+    if (m <= HOUSING_RADIUS_M && (!best || m < best.metres)) best = { name: String(h.name || 'سكن الموظفين'), metres: Math.round(m) };
+  }
+  return best;
+}
+
 // One attendance record for the admin, with short-lived signed URLs for its selfies.
-async function recordOut(db, r, withPhotos = true) {
+async function recordOut(db, r, withPhotos = true, housing = []) {
   const [inUrl, outUrl] = withPhotos ? await Promise.all([db.signed('selfies', r.in_photo), db.signed('selfies', r.out_photo)]) : [null, null];
   return {
     attendance_id: r.id, check_in: r.check_in, check_out: r.check_out, last_in: r.last_in, worked_minutes: Number(r.worked_minutes || 0),
     in_lat: r.in_lat, in_lng: r.in_lng, in_accuracy: r.in_accuracy, in_site: r.in_site, in_photo_url: inUrl,
     out_lat: r.out_lat, out_lng: r.out_lng, out_accuracy: r.out_accuracy, out_site: r.out_site, out_photo_url: outUrl,
+    in_housing: housingAt(housing, r.in_lat, r.in_lng), out_housing: housingAt(housing, r.out_lat, r.out_lng),
   };
 }
 
 // One print (check-in or check-out) with a signed URL for its selfie.
-async function punchOut(db, p, emp, withPhoto = true) {
+async function punchOut(db, p, emp, withPhoto = true, housing = []) {
   return {
     id: p.id, type: p.type, at: p.at, work_date: p.work_date, lat: p.lat, lng: p.lng, accuracy: p.accuracy, site: p.site,
+    housing: housingAt(housing, p.lat, p.lng),
     photo_url: withPhoto ? await db.signed('selfies', p.photo) : null,
     employee_id: p.employee_id, name: emp ? emp.name : '—', phone: emp ? emp.phone : null,
     national_id: emp ? emp.national_id || null : null,
@@ -1082,7 +1109,7 @@ const actions = {
       return {
         id: e.id, code: e.code, name: e.name, national_id: e.national_id || null, phone: e.phone, department: e.department, job_title: e.job_title,
         shift_start: e.shift_start, shift_end: e.shift_end, status: r ? r.status : 'absent',
-        ...(r ? await recordOut(db, r) : { attendance_id: null, check_in: null, check_out: null }),
+        ...(r ? await recordOut(db, r, true, housingList(s)) : { attendance_id: null, check_in: null, check_out: null }),
       };
     }));
     rows.sort((x, y) => (x.check_in && y.check_in ? x.check_in.localeCompare(y.check_in) : x.check_in ? -1 : y.check_in ? 1 : x.name.localeCompare(y.name, 'ar')));
@@ -1106,6 +1133,7 @@ const actions = {
         admin_username: s.admin_username, has_recovery_code: !!s.recovery_hash,
         weekend_days: String(s.weekend_days == null ? '5' : s.weekend_days).split(',').filter((x) => x !== '').map(Number),
         sms_configured: !!s.sms_token_enc, sms_sender: s.sms_sender || '',
+        housing: housingList(s), housing_radius_m: HOUSING_RADIUS_M,
       },
     };
   },
@@ -1213,10 +1241,11 @@ const actions = {
     if (!validDate(a.p_from) || !validDate(a.p_to)) throw new Fail('missing_fields');
     let query = `work_date=gte.${a.p_from}&work_date=lte.${a.p_to}&select=*&order=work_date.desc,check_in.asc`;
     if (a.p_employee) query += `&employee_id=eq.${q(String(a.p_employee))}`;
-    const [att, emps] = await Promise.all([db.select('attendance', query), db.select('employees', 'select=id,code,name,phone,department')]);
+    const [att, emps, s] = await Promise.all([db.select('attendance', query), db.select('employees', 'select=id,code,name,phone,department'), settings(db)]);
+    const housing = housingList(s);
     return Promise.all(att.map(async (r) => {
       const e = emps.find((x) => x.id === r.employee_id) || {};
-      return { ...(await recordOut(db, r, !!a.p_photos)), id: r.id, work_date: r.work_date, status: r.status,
+      return { ...(await recordOut(db, r, !!a.p_photos, housing)), id: r.id, work_date: r.work_date, status: r.status,
         employee_id: r.employee_id, code: e.code, name: e.name || '—', phone: e.phone, department: e.department };
     }));
   },
@@ -1241,8 +1270,9 @@ const actions = {
       ids = hitIds;
     }
     if (ids) query += ids.length === 1 ? `&employee_id=eq.${q(ids[0])}` : `&employee_id=in.(${ids.map((x) => `"${String(x).replace(/["\\]/g, '')}"`).join(',')})`;
-    const prints = await db.select('punches', query);
-    const items = await Promise.all(prints.map((p) => punchOut(db, p, emps.find((e) => e.id === p.employee_id), withPhotos)));
+    const [prints, s] = await Promise.all([db.select('punches', query), settings(db)]);
+    const housing = housingList(s);
+    const items = await Promise.all(prints.map((p) => punchOut(db, p, emps.find((e) => e.id === p.employee_id), withPhotos, housing)));
     return { items, next_before: prints.length === limit ? prints[prints.length - 1].at : null };
   },
 
@@ -1338,6 +1368,12 @@ const actions = {
       const days = (Array.isArray(p.weekend_days) ? p.weekend_days : String(p.weekend_days).split(','))
         .map((x) => Number(x)).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6);
       patch.weekend_days = Array.from(new Set(days)).sort().join(',');
+    }
+    if (p.housing !== undefined) {
+      if (!Array.isArray(p.housing) || p.housing.length > 20) throw new Fail('bad_housing');
+      const list = p.housing.map((h) => ({ name: String((h && h.name) || '').trim().slice(0, 60), lat: Number(h && h.lat), lng: Number(h && h.lng) }));
+      if (list.some((h) => !h.name || !(Math.abs(h.lat) <= 90) || !(Math.abs(h.lng) <= 180) || (h.lat === 0 && h.lng === 0))) throw new Fail('bad_housing');
+      patch.housing = JSON.stringify(list.map((h) => ({ name: h.name, lat: Math.round(h.lat * 1e6) / 1e6, lng: Math.round(h.lng * 1e6) / 1e6 })));
     }
     // The password is changed with admin_change_password (needs the current password).
     if (Object.keys(patch).length) await db.update('settings', 'id=eq.1', patch);

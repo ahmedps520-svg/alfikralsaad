@@ -554,7 +554,9 @@
     return new Promise((resolve) => {
       let stream = null, done = false, photo = null;
       const recent = (state.me.recent_sites || []);
-      const lastSite = (state.me.today && state.me.today.in_site) || recent[0] || '';
+      // Only today's own text is carried over (check-in → check-out). Older text is offered as a
+      // suggestion but never filled in by itself, so a one-off note can't follow the employee every day.
+      const lastSite = (ps === 'out' && state.me.today && state.me.today.in_site) || '';
       const stop = () => { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; };
       F.sheet(`
         <h3>${ps === 'in' ? 'تسجيل الحضور' : 'تسجيل الانصراف'}</h3>

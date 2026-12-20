@@ -135,3 +135,6 @@ CREATE TABLE IF NOT EXISTS sms_log (
   kind TEXT NOT NULL, status TEXT NOT NULL, message_id TEXT, cost TEXT, error TEXT
 );
 CREATE INDEX IF NOT EXISTS sms_log_emp_date_idx ON sms_log (employee_id, work_date);
+
+-- Staff housing for the red "clocked in at the housing" flag: JSON [{name, lat, lng}] (100 m radius).
+-- ALTER TABLE settings ADD COLUMN housing TEXT;
