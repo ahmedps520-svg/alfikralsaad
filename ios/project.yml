@@ -14,7 +14,13 @@ targets:
     type: application
     platform: iOS
     sources:
-      - Alfikr
+      - path: Alfikr
+        excludes:
+          - "Welcome/**"
+      # the bundled welcome page, kept as a folder (Welcome/index.html + Welcome/fonts/) in the app
+      - path: Alfikr/Welcome
+        type: folder
+        buildPhase: resources
     scheme: {}
     settings:
       base:

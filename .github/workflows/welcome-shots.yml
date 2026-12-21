@@ -1,0 +1,29 @@
+name: Welcome page check (temporary)
+on:
+  push:
+    branches: [ welcome-page ]
+permissions:
+  contents: read
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd ios/Alfikr/Welcome && (python3 -m http.server 8765 >/dev/null 2>&1 &) && cd - >/dev/null
+          mkdir -p out && npm i --no-save playwright@1 >/dev/null && node .github/shots/shoot.js && ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: welcome-shots, path: out }
+  compile:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          XC=$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)
+          sudo xcode-select -s "$XC/Contents/Developer"
+          brew install xcodegen
+          cd ios && xcodegen generate
+          set -o pipefail
+          xcodebuild -project Alfikr.xcodeproj -scheme Alfikr -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tail -n 40

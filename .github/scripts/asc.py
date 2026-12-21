@@ -35,17 +35,18 @@ DESC_AR = ("تطبيق الحضور والانصراف لموظفي شركة ا�
 DESC_EN = ("Attendance app for Alfikr Alsaad Contracting employees: check in/out with a selfie and GPS, "
            "upload safety papers, and share location with the employer only during the shift, after the employee agrees.")
 REVIEW_NOTES = (
-    "Internal attendance app for one company's field employees (construction sites).\n"
-    "LOCATION: on first launch a consent screen explains that location is shared with the employer ONLY during the shift "
+    "Attendance app for the field employees of Alfikr Alsaad Contracting (construction sites), made by Mamar.\n"
+    "DISTRIBUTION: we are now asking for normal PUBLIC App Store distribution. Please disregard our earlier unlisted "
+    "distribution request (Apple ID 6841626204, December 8, 2026). Like school or employer apps on the App Store, anyone can "
+    "download it and see what it is; signing in needs an ID number and PIN that the company's HR issues. There is no public sign-up.\n"
+    "NEW IN THIS BUILD: the app now opens on a welcome page (built into the app, works offline) that explains what the app is, "
+    "how it works and how a company can get it, in Arabic and English, with a Sign in button. Signed-in employees skip it.\n"
+    "LOCATION: after the welcome page, a consent screen explains that location is shared with the employer ONLY during the shift "
     "(between check-in and check-out). Background location (UIBackgroundModes: location) is used only while a shift is open; "
     "the blue location indicator is always shown. When the employee checks out, the server replies shift:false and tracking stops.\n"
-    "HOW TO TEST: sign in with the demo ID and PIN, tap the big button to check in (selfie + location), and check out the same way.\n"
-    "The admin sees the shift-time locations on a live map in the HR dashboard.\n"
-    "FIX SINCE THE LAST REVIEW: the blank white screen came from a change to the web address the app loads. The app only "
-    "kept the old address inside the app, so when it began forwarding to the new one the page was sent out of the app. "
-    "This build loads the new address and keeps both inside the app; it now opens straight to the employee sign-in screen.\n"
-    "DISTRIBUTION: this app is intended for UNLISTED distribution only (employees of one company, on their own devices). "
-    "We are filing an unlisted app distribution request for it, and the version is set to manual release."
+    "HOW TO TEST: tap Sign in on the welcome page → answer the location consent screen → sign in with the demo ID and PIN → "
+    "tap the big button to check in (selfie + location) → check out the same way. Also try the safety papers tab and "
+    "Sign out (the welcome page comes back). The admin sees the shift-time locations on a live map in the HR dashboard."
 )
 
 
@@ -228,7 +229,7 @@ def distribute(version):
 
 
 
-# ───────────────────────── App Store (unlisted) ─────────────────────────
+# ───────────────────────── App Store (public, manual release) ─────────────────────────
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHOTS = os.path.join(ROOT, "store", "appstore")
 EDITABLE = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"}
@@ -521,8 +522,7 @@ def submit(app_id, vid):
                     log(f"       · {x.get('code')}: {x.get('detail') or x.get('title')}")
         log("If it mentions App Privacy / data usage: fill in App Store Connect → App Privacy, then run this workflow again.")
         return False
-    log("SUBMITTED for App Store review (manual release, unlisted). Next: file the unlisted request at "
-        f"https://developer.apple.com/contact/request/unlisted-app/ with Apple ID {app_id}.")
+    log("SUBMITTED for App Store review (manual release, public distribution).")
     return True
 
 
