@@ -93,7 +93,7 @@
     $('#login').classList.add('hidden');
     $('#app').classList.remove('hidden');
     $('#tabbar').classList.remove('hidden');
-    startGeo();
+    autoGeo();
     render();
   }
 
@@ -144,6 +144,64 @@
 
   /* ───────── location ───────── */
   let watchId = null;
+  // The phone's permission dialog may only open from a tap on our own button. Asking by ourselves on
+  // every page load / return to the app made employees dismiss it, and Android then blocks location
+  // for good. So: 'prompt' → wait for a tap ('ask'); already granted or blocked → carry on as usual.
+  let permWatched = false;
+  async function geoPermission() {
+    if (F.native.present) return null; // our own apps handle the permission themselves
+    try {
+      const r = await navigator.permissions.query({ name: 'geolocation' });
+      if (!permWatched) {
+        permWatched = true;
+        r.onchange = () => { if (r.state === 'granted' && state.me && state.geo !== 'ok') restartGeo(); };
+      }
+      state.perm = r.state;
+      return r.state;
+    } catch (e) { return null; }
+  }
+  let asking = false;
+  async function autoGeo(again) {
+    if (asking) return; // the phone's dialog is open (it also fires "page visible" when it closes)
+    const perm = await geoPermission();
+    if (asking || state.geo === 'ok') return;
+    if (perm === 'prompt') { state.geo = 'ask'; updateLoc(); return; }
+    if (again) restartGeo(); else startGeo();
+  }
+  // Explains the right answer first, then opens the phone's dialog from the employee's tap.
+  // Resolves true once we have a position.
+  function askLocation() {
+    if (asking) return Promise.resolve(false);
+    asking = true;
+    return new Promise((resolve) => {
+      let finished = false;
+      F.sheet(`
+        <div class="lochelp">
+          <div class="lochelp-ico">${F.ICONS.pin}</div>
+          <h3>${F.esc(F.T('اسمح بالوصول إلى الموقع'))}</h3>
+          <p class="muted small">${F.esc(F.T('اضغط «متابعة» وسيسألك الهاتف عن الموقع. اختر:'))}</p>
+          <ol class="lochelp-steps">
+            <li><span class="n ok">✓</span><span>${F.esc(F.T('«السماح أثناء زيارة الموقع» أو «أثناء استخدام التطبيق»'))}</span></li>
+            <li><span class="n ok">✓</span><span>${F.esc(F.T('إذا طلب الهاتف تشغيل خدمة الموقع، اضغط «تشغيل» أو «موافق»'))}</span></li>
+            <li><span class="n no">✕</span><span>${F.esc(F.T('لا تختر «هذه المرة فقط» لأنه سيسألك كل يوم'))}</span></li>
+          </ol>
+          <button class="btn block" id="askGo">${F.esc(F.T('متابعة'))}</button>
+        </div>`, (el, close) => {
+        $('#askGo', el).onclick = async (ev) => {
+          F.busy(ev.currentTarget, true);
+          const p = await restartGeo();
+          await geoPermission();
+          if (finished) return; // the sheet was closed while the phone was still asking
+          finished = true;
+          close();
+          setTimeout(() => { asking = false; }, 800); // let the "page visible" event of the dialog pass
+          const ok = !!p && state.geo === 'ok';
+          if (!ok) locationHelp();
+          resolve(ok);
+        };
+      }, () => { if (!finished) { finished = true; asking = false; resolve(false); } });
+    });
+  }
   function startGeo() {
     if (!('geolocation' in navigator)) { state.geo = 'unsupported'; return; }
     if (watchId != null) return;
@@ -173,9 +231,9 @@
     if (watchId != null && 'geolocation' in navigator) navigator.geolocation.clearWatch(watchId);
     watchId = null;
     if (state.geo !== 'ok') state.geo = 'pending';
-    startGeo();
     updateLoc();
-    return freshPosition().then((p) => { updateLoc(); return p; });
+    // One request first, then keep watching: two at once could open the phone's dialog twice.
+    return freshPosition().then((p) => { if (state.geo !== 'denied') startGeo(); updateLoc(); return p; });
   }
 
   // Which phone / browser this is, so the help shows the exact steps for it.
@@ -218,9 +276,9 @@
     ],
     'android-chrome': [
       'اسحب شريط الإشعارات من الأعلى وفعّل «الموقع».',
-      'في Chrome اضغط الأيقونة بجانب العنوان ← الأذونات ← الموقع ← السماح.',
-      'إذا لم تنجح: الإعدادات ← التطبيقات ← Chrome ← الأذونات ← الموقع ← «السماح أثناء استخدام التطبيق».',
-      'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
+      'افتح الإعدادات ← التطبيقات ← Chrome (وليس الكاميرا) ← الأذونات ← الموقع ← «السماح أثناء استخدام التطبيق».',
+      'افتح متصفح Chrome ← ⋮ ← الإعدادات ← إعدادات المواقع ← الموقع، وتأكد أن هذه الصفحة ليست في قائمة «محظور».',
+      'ارجع هنا واضغط «إعادة تحميل الصفحة» بالأسفل.',
     ],
     'android-samsung': [
       'اسحب شريط الإشعارات من الأعلى وفعّل «الموقع».',
@@ -244,6 +302,12 @@
       'اضغط «إعادة تحميل الصفحة» بالأسفل، ثم «السماح» عند السؤال.',
     ],
   };
+  // The question was closed or refused, but the phone will still ask again.
+  const LOC_ASK_STEPS = [
+    'اسحب شريط الإشعارات من الأعلى وفعّل «الموقع».',
+    'اضغط «إعادة المحاولة» بالأسفل.',
+    'عندما يسألك الهاتف اختر «السماح أثناء زيارة الموقع» أو «أثناء استخدام التطبيق»، وليس «هذه المرة فقط».',
+  ];
   const LOC_OFF_STEPS = {
     ios: [
       'افتح الإعدادات ← الخصوصية والأمان ← خدمات الموقع، وتأكد أنها مفعّلة.',
@@ -286,17 +350,18 @@
   }
 
   // Step-by-step help for turning location on, for this exact phone and browser.
-  let helpOpen = false;
+  let helpOpen = false, closeHelp = null;
   function locationHelp() {
     if (helpOpen) return;
     helpOpen = true;
     const d = device();
     const off = state.geo === 'error'; // permission is fine, but no position (location off, indoors, no signal)
-    const list = off ? (LOC_OFF_STEPS[d.split('-')[0]] || LOC_OFF_STEPS.other) : (LOC_STEPS[d] || LOC_STEPS.other);
+    const list = off ? (LOC_OFF_STEPS[d.split('-')[0]] || LOC_OFF_STEPS.other)
+      : d.startsWith('android') && state.perm === 'prompt' ? LOC_ASK_STEPS : (LOC_STEPS[d] || LOC_STEPS.other);
     const steps = list.map((s, i) =>
       `<li><span class="n num">${i + 1}</span><span>${F.esc(F.T(s))}</span></li>`).join('');
     const isAndroid = d === 'android-chrome' || d === 'android-samsung';
-    F.sheet(`
+    closeHelp = F.sheet(`
       <div class="lochelp">
         <div class="lochelp-ico">${F.ICONS.pin}</div>
         <h3>${F.esc(F.T(off ? 'تعذّر تحديد موقعك' : 'اسمح بالوصول إلى الموقع'))}</h3>
@@ -310,18 +375,22 @@
       $('#lhRetry', el).onclick = async (ev) => {
         const b = ev.currentTarget;
         F.busy(b, true);
+        asking = true;
         const p = await restartGeo();
+        await geoPermission();
+        setTimeout(() => { asking = false; }, 800);
         F.busy(b, false);
-        if (p && state.geo === 'ok') { close(); F.toast(F.T('تم تفعيل الموقع'), 'ok'); }
+        if (p && state.geo === 'ok') { if (helpOpen) { close(); F.toast(F.T('تم تفعيل الموقع'), 'ok'); } }
         else F.toast(F.T(state.geo === 'denied' ? 'ما زال الموقع غير مسموح، اتبع الخطوات ثم أعد تحميل الصفحة' : 'تعذّر تحديد موقعك، تأكد أن خدمة الموقع مفعّلة'), 'bad');
       };
-    }, () => { helpOpen = false; });
+    }, () => { helpOpen = false; closeHelp = null; });
   }
 
   // Check-in/out needs location ON (the position is logged with the selfie). Employees can be anywhere.
   function locInfo() {
     if (state.geo === 'unsupported') return { ok: false, cls: 'bad', text: 'جهازك لا يدعم تحديد الموقع' };
     if (state.geo === 'denied') return { ok: false, cls: 'bad', text: 'الموقع غير مسموح · اضغط هنا للحل' };
+    if (state.geo === 'ask') return { ok: false, cls: 'warn', text: 'اضغط هنا للسماح بالموقع' };
     if (!state.pos) {
       return state.geo === 'error'
         ? { ok: false, cls: 'bad', text: 'تعذّر تحديد موقعك · اضغط هنا للحل' }
@@ -331,13 +400,15 @@
     return { ok: true, cls: 'ok', text: `الموقع مفعّل · الدقة ±${acc.toLocaleString(F.LOCALE)} م` };
   }
   function updateLoc() {
+    // fixed in the phone's settings while the help was open → close it by itself
+    if (helpOpen && closeHelp && state.geo === 'ok') { closeHelp(); F.toast(F.T('تم تفعيل الموقع'), 'ok'); }
     const el = $('#loc');
     if (!el) return;
     const i = locInfo();
     el.className = 'loc ' + i.cls + (i.ok ? '' : ' tap');
     el.innerHTML = `<span class="dot"></span>${F.esc(i.text)}`;
     el.setAttribute('role', i.ok ? 'status' : 'button');
-    el.onclick = i.ok ? null : () => (state.geo === 'pending' ? restartGeo() : locationHelp());
+    el.onclick = i.ok ? null : () => (state.geo === 'ask' ? askLocation() : state.geo === 'pending' ? restartGeo() : locationHelp());
     const btn = $('#punchBtn');
     if (!btn || btn.classList.contains('loading') || btn.classList.contains('success')) return;
     btn.classList.toggle('locked', !i.ok);
@@ -496,12 +567,36 @@
     $('#punchBtn').addEventListener('click', onPunch);
   }
 
+  // After a check-in the same button becomes "check out", so a second tap ended the shift a minute
+  // after it began. A print soon after the previous one is asked about first. Resolves true to go on.
+  const REPEAT_OUT_MS = 30 * 60e3, REPEAT_IN_MS = 5 * 60e3;
+  function confirmRepeat(ps) {
+    const t = state.me.today;
+    const last = t && (ps === 'out' ? t.last_in : t.check_out);
+    const ago = last ? now() - new Date(last) : Infinity;
+    if (!(ago < (ps === 'out' ? REPEAT_OUT_MS : REPEAT_IN_MS))) return Promise.resolve(true);
+    const out = ps === 'out';
+    return new Promise((resolve) => {
+      let ok = false;
+      F.sheet(`<div class="confirm-box"><div class="ico">!</div>
+        <h3>${F.esc(F.T(out ? 'حضورك مسجّل، لا تحتاج أن تبصم مرة ثانية' : 'انصرافك مسجّل، لا تحتاج أن تبصم مرة ثانية'))}</h3>
+        <p class="muted small">${F.esc(F.T(out ? 'وقت حضورك' : 'وقت انصرافك'))}: <b>${F.esc(F.fmtTime(last, state.me.timezone))}</b></p>
+        <p class="muted small">${F.esc(F.T(out ? 'هل تريد إنهاء الدوام وتسجيل الانصراف الآن؟' : 'هل تريد بدء دوام جديد وتسجيل الحضور الآن؟'))}</p></div>
+        <button class="btn block" data-close style="margin-top:14px">${F.esc(F.T('لا، رجوع'))}</button>
+        <button class="btn ghost block" id="rpOk" style="margin-top:10px">${F.esc(F.T(out ? 'نعم، سجّل انصرافي' : 'نعم، سجّل حضوراً جديداً'))}</button>`,
+      (el, close) => { $('#rpOk', el).onclick = () => { ok = true; close(); }; }, () => resolve(ok));
+    });
+  }
+
   async function onPunch() {
     const btn = $('#punchBtn');
     const ps = punchState();
     if (btn.classList.contains('loading')) return;
     F.vibrate(10);
+    // 0) right after the previous print, make sure this one is meant (a second tap by mistake)
+    if (!(await confirmRepeat(ps))) return;
     // 1) location must be on
+    if (state.geo === 'ask' && !(await askLocation())) return;
     let pos = state.pos;
     if (!pos || state.geo !== 'ok') {
       $('.hint', btn).textContent = 'نحدد موقعك…';
@@ -844,9 +939,9 @@
     if (document.visibilityState !== 'visible' || !state.token || !state.me) return;
     refresh();
     // back from the phone's Settings → check location again without a reload
-    if (state.geo !== 'ok') restartGeo();
+    if (state.geo !== 'ok') autoGeo(true);
   });
-  window.addEventListener('pageshow', (e) => { if (e.persisted && state.me && state.geo !== 'ok') restartGeo(); });
+  window.addEventListener('pageshow', (e) => { if (e.persisted && state.me && state.geo !== 'ok') autoGeo(true); });
 
   boot();
 })();
