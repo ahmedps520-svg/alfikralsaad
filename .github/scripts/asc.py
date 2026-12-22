@@ -35,18 +35,14 @@ DESC_AR = ("تطبيق الحضور والانصراف لموظفي شركة ا�
 DESC_EN = ("Attendance app for Alfikr Alsaad Contracting employees: check in/out with a selfie and GPS, "
            "upload safety papers, and share location with the employer only during the shift, after the employee agrees.")
 REVIEW_NOTES = (
-    "Attendance app for the field employees of Alfikr Alsaad Contracting (construction sites), made by Mamar.\n"
-    "DISTRIBUTION: we are now asking for normal PUBLIC App Store distribution. Please disregard our earlier unlisted "
-    "distribution request (Apple ID 6841626204, December 8, 2026). Like school or employer apps on the App Store, anyone can "
-    "download it and see what it is; signing in needs an ID number and PIN that the company's HR issues. There is no public sign-up.\n"
-    "NEW IN THIS BUILD: the app now opens on a welcome page (built into the app, works offline) that explains what the app is, "
-    "how it works and how a company can get it, in Arabic and English, with a Sign in button. Signed-in employees skip it.\n"
-    "LOCATION: after the welcome page, a consent screen explains that location is shared with the employer ONLY during the shift "
+    "Internal attendance app for one company's field employees (Alfikr Alsaad Contracting, construction sites).\n"
+    "DISTRIBUTION: UNLISTED. Apple approved our unlisted app distribution request for this app (Apple ID 6841626204), "
+    "and the app is set to unlisted distribution in App Store Connect. The version is set to manual release.\n"
+    "LOCATION: on first launch a consent screen explains that location is shared with the employer ONLY during the shift "
     "(between check-in and check-out). Background location (UIBackgroundModes: location) is used only while a shift is open; "
     "the blue location indicator is always shown. When the employee checks out, the server replies shift:false and tracking stops.\n"
-    "HOW TO TEST: tap Sign in on the welcome page → answer the location consent screen → sign in with the demo ID and PIN → "
-    "tap the big button to check in (selfie + location) → check out the same way. Also try the safety papers tab and "
-    "Sign out (the welcome page comes back). The admin sees the shift-time locations on a live map in the HR dashboard."
+    "HOW TO TEST: sign in with the demo ID and PIN, tap the big button to check in (selfie + location), and check out the same way.\n"
+    "The admin sees the shift-time locations on a live map in the HR dashboard."
 )
 
 
@@ -229,7 +225,7 @@ def distribute(version):
 
 
 
-# ───────────────────────── App Store (public, manual release) ─────────────────────────
+# ───────────────────────── App Store (unlisted, manual release) ─────────────────────────
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHOTS = os.path.join(ROOT, "store", "appstore")
 EDITABLE = {"PREPARE_FOR_SUBMISSION", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED", "INVALID_BINARY"}
@@ -463,6 +459,9 @@ def set_version(app_id, vid):
     builds = [b for b in list_builds(app_id, 20) if b["processingState"] == "VALID" and not b.get("expired")]
     if not builds:
         fail("No valid build to attach — run the iOS app workflow first.")
+    want = os.environ.get("ASC_BUILD", "").strip()
+    if want:
+        builds = [b for b in builds if str(b["version"]) == want] or fail(f"Build {want} is not a valid build on App Store Connect.")
     call("PATCH", f"/appStoreVersions/{vid}/relationships/build", {"data": {"type": "builds", "id": builds[0]["id"]}})
     log(f"Build {builds[0]['version']} attached")
     demo_id, demo_pin = os.environ.get("REVIEW_DEMO_ID", "").strip(), os.environ.get("REVIEW_DEMO_PIN", "").strip()
@@ -522,7 +521,7 @@ def submit(app_id, vid):
                     log(f"       · {x.get('code')}: {x.get('detail') or x.get('title')}")
         log("If it mentions App Privacy / data usage: fill in App Store Connect → App Privacy, then run this workflow again.")
         return False
-    log("SUBMITTED for App Store review (manual release, public distribution).")
+    log("SUBMITTED for App Store review (manual release, unlisted distribution).")
     return True
 
 
@@ -580,6 +579,29 @@ def make_public():
             f"Review notes can't change while in review ({r.status_code})")
 
 
+def cancel_review():
+    """Takes the version out of App Review (like Cancel Submission in App Store Connect), so a build can be swapped."""
+    app_id = find_app() or fail("App record not found.")
+    for sb in call("GET", f"/reviewSubmissions?filter[app]={app_id}&filter[platform]=IOS&limit=20")["data"]:
+        st = sb["attributes"].get("state")
+        if st in ("WAITING_FOR_REVIEW", "IN_REVIEW", "UNRESOLVED_ISSUES"):
+            r = raw("PATCH", f"/reviewSubmissions/{sb['id']}", {"data": {"type": "reviewSubmissions", "id": sb["id"],
+                    "attributes": {"canceled": True}}})
+            log(f"Review submission {sb['id'][:8]} ({st}) cancel: {r.status_code}")
+            if r.status_code != 200:
+                for e in r.json().get("errors", []):
+                    log(f"   - {e.get('title')}: {e.get('detail')}")
+    for _ in range(20):
+        states = [sb["attributes"].get("state") for sb in
+                  call("GET", f"/reviewSubmissions?filter[app]={app_id}&filter[platform]=IOS&limit=20")["data"]]
+        vs = call("GET", f"/apps/{app_id}/appStoreVersions?filter[platform]=IOS&limit=5")["data"]
+        vst = vs[0]["attributes"].get("appVersionState") or vs[0]["attributes"].get("appStoreState")
+        log(f"  submissions: {states}; version: {vst}")
+        if "CANCELING" not in states and vst in EDITABLE:
+            return
+        time.sleep(15)
+
+
 def review_status():
     """What App Review decided: App Store version + review submission, and the TestFlight beta review."""
     app_id = find_app() or fail("App record not found.")
@@ -599,7 +621,7 @@ def review_status():
         log(f"TestFlight build {b['version']}: beta review {st}")
 
 if __name__ == "__main__":
-    cmds = ("prepare", "distribute", "status", "appstore", "release", "public", "review")
+    cmds = ("prepare", "distribute", "status", "appstore", "release", "public", "review", "cancel")
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         fail("usage: asc.py prepare | distribute BUILD | status | appstore | release")
     if sys.argv[1] == "prepare":
@@ -614,5 +636,7 @@ if __name__ == "__main__":
         make_public()
     elif sys.argv[1] == "review":
         review_status()
+    elif sys.argv[1] == "cancel":
+        cancel_review()
     else:
         distribute(sys.argv[2])

@@ -5,10 +5,13 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: 'submit = set up the listing and submit for review · release = release an approved version · status = list builds'
+        description: 'submit = set up the listing and submit for review (unlisted, manual release) · cancel = take the version out of review · release = release an approved version · status = list builds'
         type: choice
-        options: [submit, release, status, public, review]
+        options: [submit, release, status, public, review, cancel]
         default: submit
+      build:
+        description: 'Build number to attach (submit only; empty = newest)'
+        required: false
 
 permissions:
   contents: read
@@ -26,6 +29,7 @@ jobs:
       ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
       REVIEW_DEMO_ID: ${{ secrets.REVIEW_DEMO_ID }}
       REVIEW_DEMO_PIN: ${{ secrets.REVIEW_DEMO_PIN }}
+      ASC_BUILD: ${{ inputs.build }}
     steps:
       - uses: actions/checkout@v4
       - name: App Store Connect
@@ -37,5 +41,6 @@ jobs:
             release) "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py release ;;
             public)  "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py public ;;
             review)  "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py review ;;
+            cancel)  "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py cancel ;;
             *)       "$RUNNER_TEMP/venv/bin/python" .github/scripts/asc.py status ;;
           esac

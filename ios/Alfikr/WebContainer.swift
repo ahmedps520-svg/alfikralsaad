@@ -24,7 +24,6 @@ struct WebContainer: UIViewRepresentable {
         web.isOpaque = false
         web.backgroundColor = .white
         context.coordinator.webView = web
-        AppSession.shared.webView = web
         web.load(URLRequest(url: Config.siteURL))
         return web
     }
@@ -53,28 +52,12 @@ struct WebContainer: UIViewRepresentable {
             guard let m = message.body as? [String: Any], let op = m["op"] as? String else { return }
             let tracker = ShiftLocationTracker.shared
             switch op {
-            case "setToken":
-                let token = m["token"] as? String ?? ""
-                tracker.setToken(token)
-                setSignedIn(!token.isEmpty)
-            case "clearToken":
-                tracker.clearToken()
-                setSignedIn(false)
+            case "setToken": tracker.setToken(m["token"] as? String ?? "")
+            case "clearToken": tracker.clearToken()
             case "shiftOpen": tracker.setShiftOpen(m["open"] as? Bool ?? false)
             case "requestConsent": UserDefaults.standard.set(false, forKey: Config.Keys.consentAsked)
             default: break
             }
-        }
-
-        private func setSignedIn(_ on: Bool) {
-            DispatchQueue.main.async {
-                let session = AppSession.shared
-                if session.signedIn != on { session.signedIn = on }
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            AppSession.shared.pageLoaded()
         }
 
         // MARK: navigation — keep our site inside the app, open everything else outside
