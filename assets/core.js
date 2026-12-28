@@ -190,6 +190,7 @@
     late: { label: 'متأخر', cls: 'warn' },
     absent: { label: 'غائب', cls: 'bad' },
     out: { label: 'انصرف', cls: 'info' },
+    off: { label: 'إجازة أسبوعية', cls: 'mute' },
   };
   function statusPill(status) {
     const s = STATUS[status] || { label: status, cls: 'mute' };

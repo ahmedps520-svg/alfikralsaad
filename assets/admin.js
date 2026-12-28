@@ -276,7 +276,7 @@
   }
 
   function bucket(r) {
-    if (!r.check_in) return 'absent';
+    if (!r.check_in) return isOffDay(state.date) ? 'off' : 'absent'; // Friday (Settings) is a day off, not an absence
     if (!r.last_in) return 'out';
     return r.status;
   }
@@ -295,11 +295,12 @@
     const present = rows.filter((r) => r.check_in).length;
     const late = rows.filter((r) => r.status === 'late').length;
     const out = rows.filter((r) => r.check_in && !r.last_in).length;
-    const absent = total - present;
+    const off = rows.filter((r) => bucket(r) === 'off').length;
+    const absent = total - present - off;
     const pct = total ? Math.round((present / total) * 100) : 0;
     const C = 2 * Math.PI * 48;
     const isToday = state.date === o.today;
-    const counts = { all: total, present, in: rows.filter((r) => r.last_in).length, late, absent, out, housing: rows.filter(rowHousing).length };
+    const counts = { all: total, present, in: rows.filter((r) => r.last_in).length, late, absent, out, off, housing: rows.filter(rowHousing).length };
     const sites = Array.from(new Set(rows.map((r) => (r.in_site || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
     if (state.siteFilter && !sites.includes(state.siteFilter)) state.siteFilter = '';
 
@@ -310,6 +311,7 @@
       if (state.filter === 'in' && !r.last_in) return false;
       if (state.filter === 'late' && r.status !== 'late') return false;
       if (state.filter === 'absent' && b !== 'absent') return false;
+      if (state.filter === 'off' && b !== 'off') return false;
       if (state.filter === 'housing' && !rowHousing(r)) return false;
       if (state.filter === 'out' && b !== 'out') return false;
       if (!deptMatch(r, state.deptFilter)) return false;
@@ -327,12 +329,13 @@
     }).join('');
 
     const chips = [['all', 'الكل'], ['present', 'حاضر'], ['in', 'في العمل'], ['late', 'متأخر'], ['absent', 'غائب'], ['out', 'انصرف']]
+      .concat(off ? [['off', 'إجازة أسبوعية']] : [])
       .concat(counts.housing ? [['housing', '🏠 من السكن']] : [])
       .map(([k, l]) => `<button class="chip ${state.filter === k ? 'active' : ''}" data-f="${k}">${l}<b>${counts[k]}</b></button>`).join('');
 
     const items = filtered.map((r, i) => {
       const b = bucket(r);
-      const pill = b === 'out' ? `${F.statusPill(r.status)}` : F.statusPill(b === 'absent' ? 'absent' : r.status);
+      const pill = b === 'out' ? `${F.statusPill(r.status)}` : F.statusPill(b === 'absent' || b === 'off' ? b : r.status);
       const wa = b === 'absent' && isToday ? reminderLink(r) : '';
       const smsOn = b === 'absent' && isToday && smsReady() && r.phone;
       const done = smsOn && state.reminded && state.reminded.has(r.id);
@@ -488,7 +491,7 @@
   function dayDetail(r) {
     const wa = !r.check_in ? reminderLink(r) : '';
     F.sheet(`<div class="row" style="margin-bottom:14px">${avatar(r)}
-      <div style="flex:1"><h3 style="margin:0">${F.esc(r.name)}</h3><div class="muted small">${F.esc(r.job_title || '')} <span class="code-tag num">${F.esc(r.national_id || r.phone || r.code)}</span></div></div>${F.statusPill(r.check_in ? r.status : 'absent')}</div>
+      <div style="flex:1"><h3 style="margin:0">${F.esc(r.name)}</h3><div class="muted small">${F.esc(r.job_title || '')} <span class="code-tag num">${F.esc(r.national_id || r.phone || r.code)}</span></div></div>${F.statusPill(r.check_in ? r.status : bucket(r))}</div>
       ${rowHousing(r) ? `<div class="house-banner">${F.esc(housingText(rowHousing(r)))}</div>` : ''}
       <div id="dayPrints">${r.check_in ? '<div class="proofs"><div class="skel" style="aspect-ratio:1"></div><div class="skel" style="aspect-ratio:1"></div></div>' : '<div class="card empty" style="box-shadow:none"><div class="ico">🕒</div>لم يسجّل حضوره في هذا اليوم</div>'}</div>
       <div class="card" style="box-shadow:none;margin-top:14px">
@@ -965,8 +968,18 @@
     const more = state.prints.next ? '+' : '';
     let lastDate = null;
     const dayHead = (d) => { if (d === lastDate) return ''; lastDate = d; return `<div class="item day-head">${F.fmtDate(d, { year: 'numeric' })}</div>`; };
+    // Full list: a line for every weekly day off between the days shown, so no date is missing.
+    const offLines = (from, to) => { // newest first, both ends included
+      let out = '';
+      if (audit === 'all' && from) for (let d = to; d >= from; d = F.addDays(d, -1)) if (isOffDay(d)) out += `<div class="item day-head day-off"><span>${F.fmtDate(d, { year: 'numeric' })}</span><span class="pill mute">إجازة أسبوعية</span></div>`;
+      return out;
+    };
+    const todayD = F.todayISO(state.tz), listTo = state.recTo && state.recTo < todayD ? state.recTo : todayD;
+    const oldest = shown.length ? shown[shown.length - 1].work_date : null;
+    const tailOff = state.prints.next ? '' : oldest ? offLines(state.recFrom, F.addDays(oldest, -1)) : offLines(state.recFrom, listTo);
     const rows = absentMode ? '' : shown.map((g, i) => {
-      const head = dayHead(g.work_date);
+      const gap = g.work_date === lastDate ? '' : offLines(F.addDays(g.work_date, 1), lastDate ? F.addDays(lastDate, -1) : listTo);
+      const head = gap + dayHead(g.work_date);
       const sites = Array.from(new Set(g.prints.map((p) => (p.site || '').trim()).filter(Boolean)));
       const flags = housingFlag(g.housing)
         + (g.late ? `<span class="flag late">متأخر <b class="num">${hm(g.late)}</b> · <span>الدوام</span> ${F.fmtHM(g.shift, true)}</span>` : '')
@@ -999,7 +1012,7 @@
     const emptyText = absentMode ? 'لا يوجد غياب في هذه الفترة 🎉' : audit === 'late' ? 'لا يوجد متأخرون في هذه الفترة' : audit === 'housing' ? 'لا توجد بصمات من سكن الموظفين' : (state.recQ.trim() ? 'لا يوجد موظف بهذا البحث له بصمات في هذه الفترة' : 'لا توجد بصمات');
     const list = absentMode
       ? (!ab ? skeleton() : ab.rows.length ? `<div class="list">${absentRows}</div>` : `<div class="card empty"><div class="ico">✅</div>${emptyText}</div>`)
-      : (shown.length ? `<div class="list">${rows}</div>` : `<div class="card empty"><div class="ico">🗂️</div>${emptyText}</div>`);
+      : (shown.length || tailOff ? `<div class="list">${rows}${tailOff}</div>` : `<div class="card empty"><div class="ico">🗂️</div>${emptyText}</div>`);
     const note = absentMode && ab
       ? `<p class="tiny muted" style="margin:10px 4px 0">أيام العمل بدون أي بصمة${state.recFrom ? '' : ' خلال آخر ٧ أيام (اختر التاريخ لفترة أخرى)'}${ab.capped ? ' — أقصى مدة ٦٢ يوماً' : ''}. لا تُحسب أيام العطلة، ولا اليوم قبل بداية الدوام.</p>`
       : audit === 'late' ? `<p class="tiny muted" style="margin:10px 4px 0">التأخير = وقت أول حضور − بداية الدوام (بعد مهلة ${Number(state.list.settings.grace_minutes) || 0} دقيقة).</p>` : '';
@@ -1553,9 +1566,10 @@
               const late = off ? 0 : lateOf(rec.check_in, e.shift_start, grace);
               days.push({ d, kind: off ? 'offwork' : late ? 'late' : 'present', rec, late, worked: Number(rec.worked_minutes || 0) });
             } else if (!off && d >= joined && d < today) days.push({ d, kind: 'absent' });
+            else if (off && d >= joined) days.push({ d, kind: 'off' });
           }
-          const sum = { present: 0, absent: 0, lateDays: 0, late: 0, worked: 0 };
-          days.forEach((x) => { if (x.kind === 'absent') sum.absent++; else { sum.present++; sum.worked += x.worked; if (x.late) { sum.lateDays++; sum.late += x.late; } } });
+          const sum = { present: 0, absent: 0, off: 0, lateDays: 0, late: 0, worked: 0 };
+          days.forEach((x) => { if (x.kind === 'absent') sum.absent++; else if (x.kind === 'off') sum.off++; else { sum.present++; sum.worked += x.worked; if (x.late) { sum.lateDays++; sum.late += x.late; } } });
           last = { days, sum, from: r[0], to: r[1] };
           const tiles = `<div class="hs-tiles">
             <div><b class="num">${sum.present}</b><span>${F.T('أيام الحضور')}</span></div>
@@ -1568,20 +1582,20 @@
             const rows = Array.from({ length: maxM }, (_, i) => {
               const m = i + 1, key = `${v.year}-${String(m).padStart(2, '0')}`;
               const md = days.filter((x) => x.d.startsWith(key));
-              const p = md.filter((x) => x.kind !== 'absent').length, a = md.filter((x) => x.kind === 'absent').length;
+              const p = md.filter((x) => x.rec).length, o = md.filter((x) => x.kind === 'off').length, a = md.filter((x) => x.kind === 'absent').length;
               const lt = md.reduce((t, x) => t + (x.late || 0), 0), wk = md.reduce((t, x) => t + (x.worked || 0), 0);
-              return `<tr data-m="${m}"><td>${monthName(v.year, m)}</td><td class="num">${p}</td><td class="num ${a ? 'txt-bad' : ''}">${a}</td><td class="num ${lt ? 'txt-warn' : ''}">${hm(lt)}</td><td class="num">${hm(wk)}</td></tr>`;
+              return `<tr data-m="${m}"><td>${monthName(v.year, m)}</td><td class="num">${p}</td><td class="num ${a ? 'txt-bad' : ''}">${a}</td><td class="num">${o}</td><td class="num ${lt ? 'txt-warn' : ''}">${hm(lt)}</td><td class="num">${hm(wk)}</td></tr>`;
             }).reverse().join('');
-            body.innerHTML = tiles + `<div class="hs-table-wrap"><table class="hs-table"><thead><tr><th>${F.T('الشهر')}</th><th>${F.T('حضور')}</th><th>${F.T('غياب')}</th><th>${F.T('تأخير')}</th><th>${F.T('ساعات')}</th></tr></thead><tbody>${rows}</tbody></table></div>
+            body.innerHTML = tiles + `<div class="hs-table-wrap"><table class="hs-table"><thead><tr><th>${F.T('الشهر')}</th><th>${F.T('حضور')}</th><th>${F.T('غياب')}</th><th>${F.T('إجازة')}</th><th>${F.T('تأخير')}</th><th>${F.T('ساعات')}</th></tr></thead><tbody>${rows}</tbody></table></div>
               <p class="tiny muted center" style="margin:8px 0 0">${F.T('اضغط على شهر لعرض أيامه')}</p>`;
             body.querySelectorAll('tr[data-m]').forEach((tr) => tr.onclick = () => { v.month = Number(tr.dataset.m); fillMonths(); load(); });
           } else {
-            const label = { present: F.T('في الوقت'), late: F.T('متأخر'), absent: F.T('غائب'), offwork: F.T('عمل في عطلة') };
+            const label = { present: F.T('في الوقت'), late: F.T('متأخر'), absent: F.T('غائب'), offwork: F.T('عمل في عطلة'), off: F.T('إجازة أسبوعية') };
             const list = days.slice().reverse().map((x) => `<div class="item hs-day ${x.kind}">
               <div class="hs-date"><b class="num">${Number(x.d.slice(8))}</b><span>${new Date(x.d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { weekday: 'short', timeZone: 'UTC' })}</span></div>
-              <div class="meta"><div class="t">${x.rec ? `<span class="num">${F.fmtTime(x.rec.check_in, state.tz)}</span> ← <span class="num">${x.rec.check_out && !x.rec.last_in ? F.fmtTime(x.rec.check_out, state.tz) : '—'}</span>` : F.T('لم يسجّل حضوراً')}</div>
+              <div class="meta"><div class="t">${x.rec ? `<span class="num">${F.fmtTime(x.rec.check_in, state.tz)}</span> ← <span class="num">${x.rec.check_out && !x.rec.last_in ? F.fmtTime(x.rec.check_out, state.tz) : '—'}</span>` : F.T(x.kind === 'off' ? 'إجازة أسبوعية' : 'لم يسجّل حضوراً')}</div>
                 <div class="s">${x.rec ? `${F.T('مدة العمل')} <span class="num">${hm(x.worked)}</span>${x.late ? ` · ${F.T('تأخير')} <span class="num">${hm(x.late)}</span>` : ''}${x.rec.in_site ? ' · ' + F.esc(x.rec.in_site) : ''}` : ''}</div></div>
-              <span class="pill ${x.kind === 'absent' ? 'bad' : x.kind === 'late' ? 'warn' : 'ok'}">${label[x.kind]}</span></div>`).join('');
+              <span class="pill ${x.kind === 'absent' ? 'bad' : x.kind === 'late' ? 'warn' : x.kind === 'off' ? 'mute' : 'ok'}">${x.kind === 'off' ? F.T('إجازة') : label[x.kind]}</span></div>`).join('');
             body.innerHTML = tiles + (days.length ? `<div class="list" style="margin-top:12px">${list}</div>` : `<div class="card empty" style="box-shadow:none">${F.T('لا توجد أيام عمل في هذه الفترة')}</div>`);
           }
         } catch (err) { body.innerHTML = `<div class="card empty" style="box-shadow:none">${F.esc(F.errorText(err))}</div>`; }
@@ -1597,11 +1611,11 @@
       $('#hsXlsx', el).onclick = () => {
         if (!last) return;
         const X = window.FikrXlsx, rtl = F.lang !== 'en';
-        const label = { present: 'في الوقت', late: 'متأخر', absent: 'غائب', offwork: 'عمل في عطلة' };
+        const label = { present: 'في الوقت', late: 'متأخر', absent: 'غائب', offwork: 'عمل في عطلة', off: 'إجازة أسبوعية' };
         const rows = last.days.map((x) => [x.d, new Date(x.d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { weekday: 'long', timeZone: 'UTC' }),
           F.T(label[x.kind]), x.rec ? F.fmtTime(x.rec.check_in, state.tz) : '', x.rec && x.rec.check_out && !x.rec.last_in ? F.fmtTime(x.rec.check_out, state.tz) : '',
           x.rec ? hm(x.worked) : '', x.late ? hm(x.late) : '', x.rec ? (x.rec.in_site || '') : '']);
-        rows.push([], [F.T('الإجمالي'), '', `${F.T('حضور')} ${last.sum.present} · ${F.T('غياب')} ${last.sum.absent}`, '', '', hm(last.sum.worked), hm(last.sum.late), '']);
+        rows.push([], [F.T('الإجمالي'), '', `${F.T('حضور')} ${last.sum.present} · ${F.T('غياب')} ${last.sum.absent} · ${F.T('إجازة')} ${last.sum.off}`, '', '', hm(last.sum.worked), hm(last.sum.late), '']);
         X.download(`attendance_${(e.national_id || e.code || 'employee')}_${last.from}_${last.to}.xlsx`, [{ name: F.T('سجل الدوام'), rtl, rows,
           headers: ['التاريخ', 'اليوم', 'الحالة', 'الحضور', 'الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'الموقع'].map(F.T), widths: [12, 12, 14, 10, 10, 14, 13, 24] }]);
       };
@@ -1891,7 +1905,7 @@
 
   // Shared with admin-reports.js.
   const A = window.FikrAdmin = {
-    state, call, fail, ensureList, bucket, workedMs, toDigits, missingOutIds, isWeakGps, dayName, WEAK_GPS_M,
+    state, call, fail, ensureList, bucket, workedMs, toDigits, missingOutIds, isWeakGps, isOffDay, dayName, WEAK_GPS_M,
     refreshEmployees: async () => { await ensureList(true); state.overview = null; if (state.tab === 'employees') renderEmployees(); },
     reports: {},
   };

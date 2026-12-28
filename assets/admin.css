@@ -199,6 +199,8 @@ td.num, th.num { display: table-cell; }
   .p-chip.in { border-color: #16a34a; color: #15803d; }
   .p-chip.out { border-color: #ea580c; color: #c2410c; }
   .p-bad { color: #dc2626; }
+  .p-off td { background: #f1f3f3; color: #555; }
+  .p-off td[colspan] { text-align: center; font-weight: 700; }
   #printArea td.p-prints { line-height: 1.9; }
   .p-foot { display: flex; justify-content: space-between; gap: 40px; margin-top: 34px; break-inside: avoid; }
   .p-foot > div { width: 34%; }
@@ -302,3 +304,5 @@ td.num, th.num { display: table-cell; }
 .house-row { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; align-items: end; padding: 12px 12px 0; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 16px; }
 .house-row .field:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
 .house-row .icon-btn { grid-column: 2; grid-row: 1; margin-bottom: 14px; color: var(--bad); }
+
+.item.day-off { display: flex; justify-content: space-between; align-items: center; }
