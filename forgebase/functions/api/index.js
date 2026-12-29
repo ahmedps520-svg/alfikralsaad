@@ -1275,7 +1275,18 @@ const actions = {
     if (ids) query += ids.length === 1 ? `&employee_id=eq.${q(ids[0])}` : `&employee_id=in.(${ids.map((x) => `"${String(x).replace(/["\\]/g, '')}"`).join(',')})`;
     const [prints, s] = await Promise.all([db.select('punches', query), settings(db)]);
     const housing = housingList(s);
-    const items = await Promise.all(prints.map((p) => punchOut(db, p, emps.find((e) => e.id === p.employee_id), withPhotos, housing)));
+    // «late»/«present» as decided at check-in, with the shift the employee had that day (it may have changed since).
+    const status = new Map();
+    if (prints.length) {
+      const dates = prints.map((p) => p.work_date).sort();
+      let dq = `work_date=gte.${dates[0]}&work_date=lte.${dates[dates.length - 1]}&select=employee_id,work_date,status`;
+      if (ids && ids.length === 1) dq += `&employee_id=eq.${q(ids[0])}`;
+      (await db.select('attendance', dq)).forEach((r) => status.set(r.employee_id + '|' + r.work_date, r.status));
+    }
+    const items = await Promise.all(prints.map(async (p) => ({
+      ...(await punchOut(db, p, emps.find((e) => e.id === p.employee_id), withPhotos, housing)),
+      day_status: status.get(p.employee_id + '|' + p.work_date) || null,
+    })));
     return { items, next_before: prints.length === limit ? prints[prints.length - 1].at : null };
   },
 

@@ -23,6 +23,9 @@
     if (diff < -720) diff += 1440;
     return diff > grace ? diff : 0;
   }
+  // Lateness is counted only when the system recorded the employee late at check-in, so a later change
+  // of shift never turns an on-time day into a late one. The minutes use the shift in the employee's file.
+  const dayLate = (status, iso, shiftStart, grace) => (status === 'present' || !shiftStart ? 0 : lateMinutes(iso, shiftStart, grace));
   const localDate = (iso) => new Intl.DateTimeFormat('en-CA', { timeZone: A.state.tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
   const hhmm = (mins) => { const m = Math.max(0, Math.round(mins)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
   const decimalHours = (mins) => Math.round((Math.max(0, mins) / 60) * 100) / 100;
@@ -52,7 +55,7 @@
     const groups = new Map();
     punches.forEach((p) => {
       const k = p.employee_id + '|' + p.work_date;
-      if (!groups.has(k)) groups.set(k, { employee_id: p.employee_id, work_date: p.work_date, name: p.name, punches: [], pairs: [] });
+      if (!groups.has(k)) groups.set(k, { employee_id: p.employee_id, work_date: p.work_date, name: p.name, status: p.day_status || null, punches: [], pairs: [] });
       groups.get(k).punches.push(p);
     });
     groups.forEach((g) => {
@@ -84,7 +87,9 @@
       const minutes = g.pairs.reduce((sum, pair) => sum + pairMinutes(pair, today), 0);
       return {
         g, e, firstIn, lastOut, minutes,
-        late: firstIn && e.shift_start && !A.isOffDay(g.work_date) ? lateMinutes(firstIn.at, e.shift_start, grace) : null,
+        late: firstIn && !A.isOffDay(g.work_date) ? dayLate(g.status, firstIn.at, e.shift_start, grace) : 0,
+        // the recorded status doesn't fit the current shift: the employee had other hours that day
+        otherShift: !!(g.status && firstIn && e.shift_start && (g.status === 'late') !== (lateMinutes(firstIn.at, e.shift_start, grace) > 0)),
         missingOut: last.type === 'in' && g.work_date < today,
         weak: g.punches.some(A.isWeakGps),
         off: A.isOffDay(g.work_date),
@@ -94,12 +99,19 @@
       };
     });
   }
-  // Total lateness per employee over the punches of a report: "1:25", for every row of that employee.
-  function lateTotals(punches) {
-    const mins = new Map();
-    dayRows(punches).forEach((r) => { if (r.late) mins.set(r.g.employee_id, (mins.get(r.g.employee_id) || 0) + r.late); });
-    return (id) => hhmm(mins.get(id) || 0);
+  // Total lateness per employee, each employee once (never repeated on the day rows): most late first.
+  function lateTotals(rows) {
+    const by = new Map();
+    rows.forEach((r) => {
+      if (!r.late) return;
+      const t = by.get(r.g.employee_id) || { name: r.g.name, e: r.e, days: 0, mins: 0 };
+      t.days++; t.mins += r.late; by.set(r.g.employee_id, t);
+    });
+    return Array.from(by.values()).sort((a, b) => b.mins - a.mins || String(a.name).localeCompare(String(b.name), 'ar'));
   }
+  const lateTable = (totals, title) => (totals.length ? `<h2 class="p-h2">${title}</h2>
+    <table><thead><tr>${['#', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'أيام التأخير', 'إجمالي التأخير'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+    ${totals.map((t, i) => `<tr><td class="num">${i + 1}</td><td>${F.esc(t.name)}</td><td class="num">${F.esc(t.e.national_id || '')}</td><td>${F.esc(t.e.department || '—')}</td><td class="num">${t.days}</td><td class="num">${hhmm(t.mins)}</td></tr>`).join('')}</tbody></table>` : '');
   // Per-employee totals for [from, to]: work days, present, absent, late days/minutes, worked, overtime.
   // Weekends come from Settings; an employee isn't counted absent before the day they were added,
   // and today isn't counted absent until the day is over.
@@ -129,7 +141,7 @@
         if (!off) t.workDays++;
         t.present++;
         const firstIn = g.punches.find((p) => p.type === 'in');
-        if (firstIn && !off && e.shift_start) { const l = lateMinutes(firstIn.at, e.shift_start, grace); if (l) { t.lateDays++; t.lateMins += l; } }
+        if (firstIn && !off && e.shift_start) { const l = dayLate(g.status, firstIn.at, e.shift_start, grace); if (l) { t.lateDays++; t.lateMins += l; } }
         const mins = g.pairs.reduce((sum, pair) => sum + pairMinutes(pair, today), 0);
         t.worked += mins;
         t.overtime += off ? mins : Math.max(0, mins - sched);
@@ -226,26 +238,29 @@
       const people = summaryPeople(groups);
       const offs = offDays(people, groups, from, to);
       if (!punches.length && !offs.length) return F.toast('لا توجد بصمات في هذه الفترة', 'bad');
-      const lateTotal = lateTotals(punches);
+      const totals = lateTotals(dayRows(punches));
       const daily = dayRows(punches).map((r) => ({ d: r.g.work_date, name: r.g.name, row: [
         r.g.work_date, weekday(r.g.work_date), r.g.name, r.e.national_id || '', r.e.phone || '', r.e.department || '',
         printsText(r.g), r.firstIn ? clock(r.firstIn.at) : '', sitePlace(r.firstIn), r.lastOut ? clock(r.lastOut.at) : '', sitePlace(r.lastOut),
-        r.minutes ? hhmm(r.minutes) : '', r.late == null ? '' : r.late, lateTotal(r.g.employee_id), r.g.punches.length, rowNotesText(r),
+        r.minutes ? hhmm(r.minutes) : '', r.late ? hhmm(r.late) : '', r.g.punches.length, rowNotesText(r),
       ] })).concat(offs.map(({ d, e }) => ({ d, name: e.name, row: [
-        d, weekday(d), e.name, e.national_id || '', e.phone || '', e.department || '', T(OFF_LABEL), '', '', '', '', '', '', lateTotal(e.id), 0, T(OFF_LABEL),
+        d, weekday(d), e.name, e.national_id || '', e.phone || '', e.department || '', T(OFF_LABEL), '', '', '', '', '', '', 0, T(OFF_LABEL),
       ] }))).sort(byDayName).map((x) => x.row);
+      // the total comes once per employee, under the days
+      totals.forEach((t) => daily.push(X.totalRow([T('إجمالي التأخير'), '', t.name, t.e.national_id || '', t.e.phone || '', t.e.department || '', '', '', '', '', '', '', hhmm(t.mins), '', `${T('أيام التأخير')}: ${t.days}`])));
       const late = dayRows(punches).filter((r) => r.late).map((r) => [
         r.g.work_date, weekday(r.g.work_date), r.g.name, r.e.national_id || '', r.e.department || '', F.fmtHM(r.e.shift_start, true),
-        clock(r.firstIn.at), hhmm(r.late), r.late, lateTotal(r.g.employee_id), [housingNote(r.housing), r.car ? T(CAR_NOTE) : ''].filter(Boolean).join(' · '),
+        clock(r.firstIn.at), hhmm(r.late), r.late, [housingNote(r.housing), r.car ? T(CAR_NOTE) : ''].filter(Boolean).join(' · '),
       ]);
+      totals.forEach((t) => late.push(X.totalRow([T('إجمالي التأخير'), '', t.name, t.e.national_id || '', t.e.department || '', '', '', hhmm(t.mins), t.mins, `${T('أيام التأخير')}: ${t.days}`])));
       const raw = punches.map((p) => {
         const e = emps.get(p.employee_id) || {};
         return [p.work_date, weekday(p.work_date), clock(p.at), p.name, e.national_id || p.national_id || '', e.phone || p.phone || '', e.department || '',
           T(p.type === 'in' ? 'حضور' : 'انصراف'), sitePlace(p), p.lat != null ? Number(p.lat) : '', p.lng != null ? Number(p.lng) : '', p.accuracy != null ? Number(p.accuracy) : '',
-          housingNote(p.housing), p.car ? T('نعم') : '', (p.site || '').trim(), lateTotal(p.employee_id)];
+          housingNote(p.housing), p.car ? T('نعم') : '', (p.site || '').trim()];
       });
       const absent = absentDays(people, groups, from, to, false).sort((a, b) => (a.d === b.d ? String(a.e.name).localeCompare(String(b.e.name), 'ar') : a.d < b.d ? -1 : 1))
-        .map(({ d, e }) => [d, weekday(d), e.name, e.national_id || '', e.phone || '', e.department || '', `${F.fmtHM(e.shift_start, true)} - ${F.fmtHM(e.shift_end, true)}`, lateTotal(e.id)]);
+        .map(({ d, e }) => [d, weekday(d), e.name, e.national_id || '', e.phone || '', e.department || '', `${F.fmtHM(e.shift_start, true)} - ${F.fmtHM(e.shift_end, true)}`]);
       const monthly = [];
       for (let ym = from.slice(0, 7); ym <= to.slice(0, 7); ym = F.addDays(monthEnd(ym), 1).slice(0, 7)) {
         const mFrom = ym + '-01' < from ? from : ym + '-01';
@@ -259,14 +274,14 @@
         { name: T('الإجمالي الشهري'), rtl: rtl(), rows: monthly, widths: [16, 12, 28, 16, 16, 15, 11, 11, 11, 20, 12, 14, 14, 14, 12, 12],
           headers: ['الشهر', 'الرقم الوظيفي', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام', 'أيام العمل', 'أيام الحضور', 'أيام الغياب',
             offHeader(), 'أيام التأخير', 'إجمالي التأخير (س:د)', 'إجمالي التأخير (عشري)', 'ساعات العمل (س:د)', 'من', 'إلى'].map(T) },
-        { name: T('الحضور والانصراف'), rtl: rtl(), rows: daily, widths: [12, 11, 26, 15, 14, 16, 46, 10, 26, 10, 26, 14, 13, 20, 12, 30],
-          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'البصمات', 'أول حضور', 'موقع الحضور', 'آخر انصراف', 'موقع الانصراف', 'مدة العمل (س:د)', 'دقائق التأخير', 'إجمالي التأخير (س:د)', 'عدد البصمات', 'ملاحظات'].map(T) },
-        { name: T('المتأخرين'), rtl: rtl(), rows: late, widths: [12, 13, 28, 22, 16, 14, 12, 18, 14, 20, 30],
-          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'بداية الدوام', 'أول حضور', 'مدة التأخير (س:د)', 'دقائق التأخير', 'إجمالي التأخير (س:د)', 'ملاحظات'].map(T) },
-        { name: T('الغياب'), rtl: rtl(), rows: absent, widths: [12, 13, 28, 22, 14, 16, 22, 20],
-          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'الدوام', 'إجمالي التأخير (س:د)'].map(T) },
+        { name: T('الحضور والانصراف'), rtl: rtl(), rows: daily, widths: [18, 11, 26, 15, 14, 16, 46, 10, 26, 10, 26, 14, 16, 12, 30],
+          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'البصمات', 'أول حضور', 'موقع الحضور', 'آخر انصراف', 'موقع الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'عدد البصمات', 'ملاحظات'].map(T) },
+        { name: T('المتأخرين'), rtl: rtl(), rows: late, widths: [18, 13, 28, 22, 16, 14, 12, 18, 14, 30],
+          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'بداية الدوام', 'أول حضور', 'مدة التأخير (س:د)', 'دقائق التأخير', 'ملاحظات'].map(T) },
+        { name: T('الغياب'), rtl: rtl(), rows: absent, widths: [12, 13, 28, 22, 14, 16, 22],
+          headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'الدوام'].map(T) },
         { name: T('كل البصمات'), rtl: rtl(), rows: raw,
-          headers: ['التاريخ', 'يوم الأسبوع', 'الوقت', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'النوع', 'الموقع', 'خط العرض', 'خط الطول', 'الدقة (م)', 'سكن الموظفين', 'داخل السيارة', 'ملاحظة الموظف', 'إجمالي التأخير (س:د)'].map(T) },
+          headers: ['التاريخ', 'يوم الأسبوع', 'الوقت', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'النوع', 'الموقع', 'خط العرض', 'خط الطول', 'الدقة (م)', 'سكن الموظفين', 'داخل السيارة', 'ملاحظة الموظف'].map(T) },
       ]);
       F.toast('تم تصدير الملف', 'ok');
     } catch (e) { A.fail(e); } finally { F.busy(btn, false); }
@@ -292,7 +307,7 @@
         'أيام العمل: أيام الفترة بدون أيام العطلة الأسبوعية المحددة في الإعدادات، ومن تاريخ إضافة الموظف.',
         'أيام الغياب: أيام العمل التي لم يسجّل فيها الموظف أي بصمة (لا يُحسب اليوم الحالي غياباً قبل انتهائه).',
         'أيام الإجازة: أيام العطلة الأسبوعية في الفترة، ولا تُحسب غياباً ولا ضمن أيام العمل.',
-        'التأخير: يُحسب من أول حضور في اليوم مقارنةً ببداية دوام الموظف الحالية، إذا تجاوز مهلة التأخير.',
+        'التأخير: يُحسب من أول حضور في اليوم مقارنةً ببداية دوام الموظف الحالية، إذا تجاوز مهلة التأخير. اليوم المسجّل «في الوقت» عند البصمة لا يُحسب تأخيراً حتى لو تغيّر الدوام بعده.',
         'ساعات العمل: مجموع الفترات بين كل حضور والانصراف الذي يليه. الحضور بلا انصراف في يوم سابق لا تُحسب مدته ويُعدّ «نسيان انصراف».',
         'الساعات الإضافية: ما زاد على مدة الدوام اليومية، وكل ساعات العمل في أيام العطلة.',
       ];
@@ -482,7 +497,9 @@
       const late = list.filter((r) => r.status === 'late').length;
       const statusText = (r) => { const b = A.bucket(r); return b === 'off' ? OFF_LABEL : b === 'absent' ? 'غائب' : r.status === 'late' ? 'متأخر' : b === 'out' ? 'انصرف' : 'في الوقت'; };
       // Lateness of each employee from the start of the month up to this day.
-      const lateTotal = lateTotals(await allPunches(s.date.slice(0, 8) + '01', s.date, null, true));
+      const shownIds = new Set(list.map((r) => r.id));
+      const monthLate = lateTotals(dayRows(await allPunches(s.date.slice(0, 8) + '01', s.date, null, true)).filter((r) => shownIds.has(r.g.employee_id)));
+      const late1 = (r) => (r.check_in && !A.isOffDay(s.date) ? dayLate(r.status, r.check_in, r.shift_start, grace) : 0);
       const filterNames = { in: 'في العمل', late: 'متأخر', absent: 'غائب', out: 'انصرف', off: OFF_LABEL, present: 'حاضر', housing: 'من السكن', car: 'من السيارة' };
       const off = list.filter((r) => A.bucket(r) === 'off').length;
       const filters = [
@@ -495,11 +512,11 @@
         [kvText('تاريخ الطباعة', `<span class="num">${F.todayISO(tz)}</span>`), kvText('مهلة التأخير', `<span class="num">${grace}</span> <span>د</span>`)]) + `
         <div class="p-sum">${[['العدد', list.length], ['حاضر', present], ['متأخر', late], ...(off ? [[OFF_LABEL, off]] : [['غائب', list.length - present]]), ['نسبة الحضور', off ? '—' : (list.length ? Math.round((present / list.length) * 100) : 0) + '%']]
           .map(([k, v]) => `<span><span>${k}</span> <b class="num">${v}</b></span>`).join('')}</div>
-        <table><thead><tr>${['#', 'التاريخ', 'رقم الهوية / الإقامة', 'الاسم', 'القسم', 'الدوام', 'الحضور', 'الانصراف', 'دقائق التأخير', 'إجمالي تأخير الشهر', 'مدة العمل', 'الحالة', 'الموقع'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+        <table><thead><tr>${['#', 'التاريخ', 'رقم الهوية / الإقامة', 'الاسم', 'القسم', 'الدوام', 'الحضور', 'الانصراف', 'التأخير', 'مدة العمل', 'الحالة', 'الموقع'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
         ${list.map((r, i) => `<tr><td class="num">${i + 1}</td><td class="num">${s.date}</td><td class="num">${F.esc(r.national_id || r.code || '')}</td><td><b>${F.esc(r.name)}</b></td><td>${F.esc(r.department || '—')}</td>
           <td class="num">${F.fmtHM(r.shift_start)} – ${F.fmtHM(r.shift_end)}</td><td class="num">${r.check_in ? F.fmtTime(r.check_in, tz) : '—'}</td><td class="num">${r.check_in && !r.last_in ? F.fmtTime(r.check_out, tz) : '—'}</td>
-          <td class="num">${r.check_in && !A.isOffDay(s.date) ? lateMinutes(r.check_in, r.shift_start, grace) : '—'}</td><td class="num">${lateTotal(r.id)}</td><td>${r.check_in ? F.fmtDuration(A.workedMs(r)) : '—'}</td><td>${statusText(r)}</td><td>${r.in_housing || r.out_housing ? `<b class="p-bad">🏠 ${F.esc((r.in_housing || r.out_housing).name)}</b>` : r.car ? '<b class="p-bad">🚗 <span>من السيارة</span></b>' : F.esc(r.in_site || '')}</td></tr>`).join('')}
-        </tbody></table>${printFoot()}`);
+          <td class="num">${late1(r) ? hhmm(late1(r)) : '—'}</td><td>${r.check_in ? F.fmtDuration(A.workedMs(r)) : '—'}</td><td>${statusText(r)}</td><td>${r.in_housing || r.out_housing ? `<b class="p-bad">🏠 ${F.esc((r.in_housing || r.out_housing).name)}</b>` : r.car ? '<b class="p-bad">🚗 <span>من السيارة</span></b>' : F.esc(r.in_site || '')}</td></tr>`).join('')}
+        </tbody></table>${lateTable(monthLate, 'إجمالي التأخير لكل موظف من أول الشهر')}${printFoot()}`);
     } catch (e) { A.fail(e); }
   }
 
@@ -511,16 +528,16 @@
     let from = s.recFrom || F.addDays(to, -6);
     if (F.addDays(from, 61) < to) from = F.addDays(to, -61);
     const punches = await allPunches(from, to, s.recEmp);
-    const groups = dayGroups(punches), lateTotal = lateTotals(punches);
+    const groups = dayGroups(punches);
     const rows = absentDays(summaryPeople(groups), groups, from, to);
     if (!rows.length) return F.toast('لا يوجد غياب في هذه الفترة', 'ok');
     const people = new Set(rows.map((x) => x.e.id)).size;
     printHtml(printHead('<span>كشف الغياب</span>',
       [`<span>من</span> <span class="num">${from}</span> <span>إلى</span> <span class="num">${to}</span>`],
       [kvText('تاريخ الطباعة', `<span class="num">${today}</span>`), kvText('أيام الغياب', `<span class="num">${rows.length}</span>`), kvText('الموظفون', `<span class="num">${people}</span>`)]) + `
-      <table><thead><tr>${['#', 'التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'الدوام', 'إجمالي التأخير'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+      <table><thead><tr>${['#', 'التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'الجوال', 'القسم', 'الدوام'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
       ${rows.map(({ d, e }, i) => `<tr><td class="num">${i + 1}</td><td class="num">${d}</td><td>${weekday(d)}</td><td><b>${F.esc(e.name)}</b></td><td class="num">${F.esc(e.national_id || '')}</td>
-        <td class="num">${F.esc(e.phone || '')}</td><td>${F.esc(e.department || '—')}</td><td class="num">${F.fmtHM(e.shift_start)} – ${F.fmtHM(e.shift_end)}</td><td class="num">${lateTotal(e.id)}</td></tr>`).join('')}
+        <td class="num">${F.esc(e.phone || '')}</td><td>${F.esc(e.department || '—')}</td><td class="num">${F.fmtHM(e.shift_start)} – ${F.fmtHM(e.shift_end)}</td></tr>`).join('')}
       </tbody></table>${printFoot()}`);
   }
 
@@ -546,24 +563,27 @@
       const lines = [period];
       if (one) lines.push(kvText('الموظف', F.esc(one.name)));
       if ((s.recQ || '').trim()) lines.push(kvText('البحث', F.esc(s.recQ.trim())));
-      const lateTotal = lateTotals(punches);
+      // one total per employee, after the days: a single line for one employee, a table for several
+      const totals = plain || s.recAudit === 'late' ? lateTotals(dayRows(punches)) : [];
       const totalMins = rows.reduce((sum, r) => sum + r.minutes, 0);
       const chip = (p) => `<span class="p-chip ${p.type}"><span>${p.type === 'in' ? 'حضور' : 'انصراف'}</span> <span class="num">${clock(p.at)}</span></span>`;
       printHtml(printHead('<span>كشف البصمات</span>', lines,
         [kvText('تاريخ الطباعة', `<span class="num">${today}</span>`), kvText('عدد الأسطر', `<span class="num">${rows.length}</span>`),
           kvText('إجمالي ساعات العمل', `<span class="num">${hhmm(totalMins)}</span>`)]) + `
-        <table class="p-days"><thead><tr>${['#', 'التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'البصمات', 'أول حضور', 'آخر انصراف', 'مدة العمل', 'دقائق التأخير', 'إجمالي التأخير', 'الموقع', 'ملاحظات'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
+        <table class="p-days"><thead><tr>${['#', 'التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'البصمات', 'أول حضور', 'آخر انصراف', 'مدة العمل', 'التأخير', 'الموقع', 'ملاحظات'].map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>
         ${rows.map((r, i) => r.dayOff ? `<tr class="p-off"><td class="num">${i + 1}</td><td class="num">${r.d}</td><td>${weekday(r.d)}</td><td><b>${F.esc(r.name)}</b></td>
-          <td class="num">${F.esc(r.e.national_id || '')}</td><td>${F.esc(r.e.department || '—')}</td><td colspan="5">${OFF_LABEL}</td><td class="num">${lateTotal(r.e.id)}</td><td colspan="2"></td></tr>` : `<tr><td class="num">${i + 1}</td><td class="num">${r.g.work_date}</td><td>${weekday(r.g.work_date)}</td><td><b>${F.esc(r.g.name)}</b></td>
+          <td class="num">${F.esc(r.e.national_id || '')}</td><td>${F.esc(r.e.department || '—')}</td><td colspan="7">${OFF_LABEL}</td></tr>` : `<tr><td class="num">${i + 1}</td><td class="num">${r.g.work_date}</td><td>${weekday(r.g.work_date)}</td><td><b>${F.esc(r.g.name)}</b></td>
           <td class="num">${F.esc(r.e.national_id || '')}</td><td>${F.esc(r.e.department || '—')}</td><td class="p-prints">${r.g.punches.map(chip).join(' ')}</td>
           <td class="num">${r.firstIn ? clock(r.firstIn.at) : '—'}</td><td class="num">${r.lastOut ? clock(r.lastOut.at) : '—'}</td><td class="num">${r.minutes ? hhmm(r.minutes) : '—'}</td>
-          <td class="num">${r.late == null ? '—' : r.late}</td><td class="num">${lateTotal(r.g.employee_id)}</td><td>${r.housing ? `<b class="p-bad">🏠 ${F.esc(r.housing.name)}</b>` : F.esc(r.sites.join(' · ') || '—')}</td><td>${rowNotes(r).map((x) => `<span ${x === CAR_NOTE ? 'class="p-bad"' : ''}>${x}</span>`).join(' · ')}</td></tr>`).join('')}
-        </tbody></table>${printFoot()}`);
+          <td class="num">${r.late ? hhmm(r.late) : '—'}</td><td>${r.housing ? `<b class="p-bad">🏠 ${F.esc(r.housing.name)}</b>` : F.esc(r.sites.join(' · ') || '—')}</td><td>${rowNotes(r).map((x) => `<span ${x === CAR_NOTE ? 'class="p-bad"' : ''}>${x}</span>`).join(' · ')}</td></tr>`).join('')}
+        ${one && totals.length ? `<tr class="p-total"><td colspan="10">إجمالي التأخير</td><td class="num">${hhmm(totals[0].mins)}</td><td colspan="2"><span>أيام التأخير</span>: <span class="num">${totals[0].days}</span></td></tr>` : ''}
+        </tbody></table>${one ? '' : lateTable(totals, 'إجمالي التأخير لكل موظف')}${printFoot()}`);
     } catch (e) { A.fail(e); } finally { F.busy(btn, false); }
   }
 
   /* ───────── violations: day by day for the month, and the month's total per employee ───────── */
   const VIOLATIONS = [
+    { id: 'late', label: 'تأخير' },
     { id: 'early', label: 'بداية قبل الموعد' }, { id: 'after', label: 'نهاية بعد الموعد' },
     { id: 'housing', label: 'بصمة من السكن', red: true }, { id: 'car', label: 'بصمة من السيارة', red: true },
   ];
@@ -577,21 +597,21 @@
     const byEmp = new Map(), days = [];
     const wrap = (m) => ((m + 720 + 1440) % 1440) - 720;
     dayRows(punches).forEach((r) => {
-      const e = r.e, shift = !r.off && e.shift_start && e.shift_end;
+      const e = r.e, shift = !r.off && !r.otherShift && e.shift_start && e.shift_end;
       const before = shift && r.firstIn ? wrap(toMin(e.shift_start) - localMinutes(r.firstIn.at)) : 0;
       const beyond = shift && r.lastOut ? wrap(localMinutes(r.lastOut.at) - toMin(e.shift_end)) : 0;
       const x = {
         d: r.g.work_date, e: e.id ? e : { id: r.g.employee_id, name: r.g.name }, firstIn: r.firstIn, lastOut: r.lastOut, off: r.off,
-        early: before > tol ? before : 0, after: beyond > tol ? beyond : 0,
+        late: r.late, early: before > tol ? before : 0, after: beyond > tol ? beyond : 0,
         housing: r.housing ? r.g.punches.filter((p) => p.housing).length : 0, place: r.housing, car: r.g.punches.filter((p) => p.car).length,
       };
       if (!VIOLATIONS.some((k) => x[k.id])) return;
       days.push(x);
-      if (!byEmp.has(x.e.id)) byEmp.set(x.e.id, { e: x.e, days: [], total: 0, n: { early: 0, after: 0, housing: 0, car: 0 }, mins: { early: 0, after: 0 } });
+      if (!byEmp.has(x.e.id)) byEmp.set(x.e.id, { e: x.e, days: [], total: 0, n: { late: 0, early: 0, after: 0, housing: 0, car: 0 }, mins: { late: 0, early: 0, after: 0 } });
       const p = byEmp.get(x.e.id);
       p.days.push(x);
       VIOLATIONS.forEach((k) => { if (x[k.id]) { p.n[k.id]++; p.total++; } });
-      p.mins.early += x.early; p.mins.after += x.after;
+      p.mins.late += x.late; p.mins.early += x.early; p.mins.after += x.after;
     });
     const people = Array.from(byEmp.values()).sort((a, b) => b.total - a.total || String(a.e.name).localeCompare(String(b.e.name), 'ar'));
     return { month, tol, days, people };
@@ -600,26 +620,33 @@
   function violationText(x, only) {
     const has = (k) => x[k] && (!only || only === 'all' || only === k);
     return [
+      has('late') ? `${T('تأخير')} ${hhmm(x.late)} (${clock(x.firstIn.at)})` : '',
       has('early') ? `${T('بداية قبل الموعد')} ${hhmm(x.early)} (${clock(x.firstIn.at)})` : '',
       has('after') ? `${T('نهاية بعد الموعد')} ${hhmm(x.after)} (${clock(x.lastOut.at)})` : '',
       has('housing') ? F.esc(housingNote(x.place)) : '',
       has('car') ? T(CAR_NOTE) : '',
     ].filter(Boolean).join(' · ');
   }
+  const byName = (people) => people.slice().sort((a, b) => String(a.e.name).localeCompare(String(b.e.name), 'ar'));
   const shiftText = (e) => (e.shift_start ? `${F.fmtHM(e.shift_start, true)} - ${F.fmtHM(e.shift_end, true)}` : '');
   function exportViolations(v) {
     if (!v.days.length) return F.toast('لا توجد مخالفات في هذا الشهر', 'ok');
     const totals = v.people.map((p) => [p.e.code || '', p.e.name, p.e.national_id || '', p.e.department || '', shiftText(p.e), p.days.length,
-      p.n.early, hhmm(p.mins.early), p.n.after, hhmm(p.mins.after), p.n.housing, p.n.car, p.total]);
+      p.n.late, hhmm(p.mins.late), p.n.early, hhmm(p.mins.early), p.n.after, hhmm(p.mins.after), p.n.housing, p.n.car, p.total]);
     const sum = (f) => v.people.reduce((t, p) => t + f(p), 0);
-    if (totals.length) totals.push([T('الإجمالي'), '', '', '', '', sum((p) => p.days.length), sum((p) => p.n.early), hhmm(sum((p) => p.mins.early)), sum((p) => p.n.after), hhmm(sum((p) => p.mins.after)), sum((p) => p.n.housing), sum((p) => p.n.car), sum((p) => p.total)]);
-    const daily = v.days.map((x) => [x.d, weekday(x.d), x.e.name, x.e.national_id || '', x.e.department || '', shiftText(x.e), x.firstIn ? clock(x.firstIn.at) : '', x.lastOut ? clock(x.lastOut.at) : '',
-      x.early ? hhmm(x.early) : '', x.after ? hhmm(x.after) : '', x.place ? x.place.name : '', x.car ? T('نعم') : '', VIOLATIONS.filter((k) => x[k.id]).length]);
+    if (totals.length) totals.push(X.totalRow([T('الإجمالي'), '', '', '', '', sum((p) => p.days.length), sum((p) => p.n.late), hhmm(sum((p) => p.mins.late)), sum((p) => p.n.early), hhmm(sum((p) => p.mins.early)), sum((p) => p.n.after), hhmm(sum((p) => p.mins.after)), sum((p) => p.n.housing), sum((p) => p.n.car), sum((p) => p.total)]));
+    // Day by day, employee after employee, each closed by one total row.
+    const daily = [];
+    byName(v.people).forEach((p) => {
+      p.days.forEach((x) => daily.push([x.d, weekday(x.d), x.e.name, x.e.national_id || '', x.e.department || '', shiftText(x.e), x.firstIn ? clock(x.firstIn.at) : '', x.lastOut ? clock(x.lastOut.at) : '',
+        x.late ? hhmm(x.late) : '', x.early ? hhmm(x.early) : '', x.after ? hhmm(x.after) : '', x.place ? x.place.name : '', x.car ? T('نعم') : '', VIOLATIONS.filter((k) => x[k.id]).length]));
+      daily.push(X.totalRow([T('إجمالي الموظف'), '', p.e.name, p.e.national_id || '', p.e.department || '', '', '', '', hhmm(p.mins.late), hhmm(p.mins.early), hhmm(p.mins.after), p.n.housing, p.n.car, p.total]));
+    });
     X.download(`violations_${v.month}.xlsx`, [
-      { name: T('إجمالي الشهر'), rtl: rtl(), rows: totals, widths: [14, 28, 22, 16, 22, 16, 20, 22, 20, 22, 18, 18, 18],
-        headers: ['الرقم الوظيفي', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام', 'أيام المخالفات', 'أيام بداية قبل الموعد', 'إجمالي ما قبل الموعد (س:د)', 'أيام نهاية بعد الموعد', 'إجمالي ما بعد الموعد (س:د)', 'أيام بصمة السكن', 'أيام بصمة السيارة', 'إجمالي المخالفات'].map(T) },
-      { name: T('الحصر اليومي'), rtl: rtl(), rows: daily, widths: [13, 13, 28, 22, 16, 22, 13, 13, 20, 20, 18, 16, 16],
-        headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام', 'أول حضور', 'آخر انصراف', 'قبل الموعد (س:د)', 'بعد الموعد (س:د)', 'بصمة من السكن', 'داخل السيارة', 'عدد المخالفات'].map(T) },
+      { name: T('إجمالي الشهر'), rtl: rtl(), rows: totals, widths: [14, 28, 22, 16, 22, 16, 14, 22, 20, 22, 20, 22, 18, 18, 18],
+        headers: ['الرقم الوظيفي', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام', 'أيام المخالفات', 'أيام التأخير', 'إجمالي التأخير (س:د)', 'أيام بداية قبل الموعد', 'إجمالي ما قبل الموعد (س:د)', 'أيام نهاية بعد الموعد', 'إجمالي ما بعد الموعد (س:د)', 'أيام بصمة السكن', 'أيام بصمة السيارة', 'إجمالي المخالفات'].map(T) },
+      { name: T('الحصر اليومي'), rtl: rtl(), rows: daily, widths: [18, 13, 28, 22, 16, 22, 13, 13, 16, 20, 20, 18, 16, 16],
+        headers: ['التاريخ', 'يوم الأسبوع', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام', 'أول حضور', 'آخر انصراف', 'التأخير (س:د)', 'قبل الموعد (س:د)', 'بعد الموعد (س:د)', 'بصمة من السكن', 'داخل السيارة', 'عدد المخالفات'].map(T) },
     ]);
     F.toast('تم تصدير الملف', 'ok');
   }
@@ -636,17 +663,22 @@
     const one = emp && people[0].e;
     const td = (x) => `<td class="num">${x}</td>`;
     const table = (heads, rows) => `<table><thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
-    const count = (p, k) => (p.n[k.id] ? p.n[k.id] + (p.mins[k.id] ? ` (${hhmm(p.mins[k.id])})` : '') : '—');
-    const totals = () => table(['#', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام'].concat(all ? ['أيام المخالفات'] : [], kinds.map((k) => k.label), all ? ['إجمالي المخالفات'] : []),
+    const count = (p, k) => (p.n[k.id] ? p.n[k.id] + (p.mins[k.id] && k.id !== 'late' ? ` (${hhmm(p.mins[k.id])})` : '') : '—');
+    const totals = () => table(['#', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام'].concat(all ? ['أيام المخالفات'] : [], kinds.map((k) => (k.id === 'late' ? 'أيام التأخير' : k.label)), ['إجمالي التأخير'], all ? ['إجمالي المخالفات'] : []),
       people.map((p, i) => `<tr>${td(i + 1)}<td>${F.esc(p.e.name)}</td>${td(F.esc(p.e.national_id || ''))}<td>${F.esc(p.e.department || '—')}</td>${td(p.e.shift_start ? `${F.fmtHM(p.e.shift_start)} – ${F.fmtHM(p.e.shift_end)}` : '—')}
-        ${all ? td(p.days.length) : ''}${kinds.map((k) => td(count(p, k))).join('')}${all ? td(p.count) : ''}</tr>`));
+        ${all ? td(p.days.length) : ''}${kinds.map((k) => td(count(p, k))).join('')}${td(p.mins.late ? hhmm(p.mins.late) : '—')}${all ? td(p.count) : ''}</tr>`));
     const cell = {
-      early: (x) => td(x.early ? hhmm(x.early) : '—'), after: (x) => td(x.after ? hhmm(x.after) : '—'),
+      late: (x) => td(x.late ? hhmm(x.late) : '—'), early: (x) => td(x.early ? hhmm(x.early) : '—'), after: (x) => td(x.after ? hhmm(x.after) : '—'),
       housing: (x) => `<td>${x.place ? `<span class="p-bad">${F.esc(x.place.name)}</span>` : '—'}</td>`, car: (x) => `<td>${x.car ? '<span class="p-bad">نعم</span>' : '—'}</td>`,
     };
+    // Day by day, employee after employee, each closed by one row with the employee's totals.
+    const lead = one ? 6 : 7;
+    const sumCell = (p, k) => td(!p.n[k.id] ? '—' : k.id in p.mins ? hhmm(p.mins[k.id]) : p.n[k.id]);
+    let line = 0;
     const daily = () => table(['#', 'التاريخ', 'يوم الأسبوع'].concat(one ? [] : ['الاسم'], ['الدوام', 'أول حضور', 'آخر انصراف'], kinds.map((k) => k.label)),
-      days.map((x, i) => `<tr>${td(i + 1)}${td(x.d)}<td>${weekday(x.d)}</td>${one ? '' : `<td>${F.esc(x.e.name)}</td>`}${td(x.e.shift_start ? `${F.fmtHM(x.e.shift_start)} – ${F.fmtHM(x.e.shift_end)}` : '—')}
-        ${td(x.firstIn ? clock(x.firstIn.at) : '—')}${td(x.lastOut ? clock(x.lastOut.at) : '—')}${kinds.map((k) => cell[k.id](x)).join('')}</tr>`));
+      byName(people).flatMap((p) => p.days.filter(hit).map((x) => `<tr>${td(++line)}${td(x.d)}<td>${weekday(x.d)}</td>${one ? '' : `<td>${F.esc(x.e.name)}</td>`}${td(x.e.shift_start ? `${F.fmtHM(x.e.shift_start)} – ${F.fmtHM(x.e.shift_end)}` : '—')}
+        ${td(x.firstIn ? clock(x.firstIn.at) : '—')}${td(x.lastOut ? clock(x.lastOut.at) : '—')}${kinds.map((k) => cell[k.id](x)).join('')}</tr>`)
+        .concat(`<tr class="p-total"><td colspan="${lead}"><span>إجمالي</span> ${F.esc(p.e.name)}${kinds.some((k) => k.id === 'late') ? '' : ` — <span>إجمالي التأخير في الشهر</span>: <span class="num">${hhmm(p.mins.late)}</span>`}</td>${kinds.map((k) => sumCell(p, k)).join('')}</tr>`)));
     const lines = [`<span>${monthLabel(v.month)}</span>`];
     if (one) lines.push(kvText('الموظف', F.esc(one.name)));
     if (!all) lines.push(kvText('المخالفة', `<span>${kinds[0].label}</span>`));

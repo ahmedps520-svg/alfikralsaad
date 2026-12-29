@@ -897,7 +897,7 @@
     const map = new Map();
     items.forEach((p) => {
       const k = p.employee_id + '|' + p.work_date;
-      if (!map.has(k)) map.set(k, { key: k, employee_id: p.employee_id, work_date: p.work_date, name: p.name, national_id: p.national_id, phone: p.phone, prints: [] });
+      if (!map.has(k)) map.set(k, { key: k, employee_id: p.employee_id, work_date: p.work_date, name: p.name, national_id: p.national_id, phone: p.phone, status: p.day_status || null, prints: [] });
       map.get(k).prints.push(p);
     });
     const today = F.todayISO(state.tz);
@@ -919,7 +919,8 @@
       g.housing = hp ? hp.housing : null;
       g.car = g.prints.some((p) => p.car);
       const e = state.list && state.list.employees.find((x) => x.id === g.employee_id);
-      g.late = g.firstIn && e && e.shift_start && !isOffDay(g.work_date) ? lateOf(g.firstIn.at, e.shift_start, Number(state.list.settings.grace_minutes) || 0) : 0;
+      // a day recorded on time at check-in stays on time, even if the shift was changed later
+      g.late = g.firstIn && e && e.shift_start && g.status !== 'present' && !isOffDay(g.work_date) ? lateOf(g.firstIn.at, e.shift_start, Number(state.list.settings.grace_minutes) || 0) : 0;
       g.shift = e ? e.shift_start : null;
       g.photo = (g.firstIn || g.prints[0]).photo_url;
       return g;
@@ -1628,7 +1629,7 @@
             const rec = byDate.get(d);
             const off = weekend.has(new Date(d + 'T12:00:00Z').getUTCDay());
             if (rec && rec.check_in) {
-              const late = off ? 0 : lateOf(rec.check_in, e.shift_start, grace);
+              const late = off || rec.status === 'present' ? 0 : lateOf(rec.check_in, e.shift_start, grace);
               days.push({ d, kind: off ? 'offwork' : late ? 'late' : 'present', rec, late, worked: Number(rec.worked_minutes || 0) });
             } else if (!off && d >= joined && d < today) days.push({ d, kind: 'absent' });
             else if (off && d >= joined) days.push({ d, kind: 'off' });
@@ -1679,10 +1680,10 @@
         const label = { present: 'في الوقت', late: 'متأخر', absent: 'غائب', offwork: 'عمل في عطلة', off: 'إجازة أسبوعية' };
         const rows = last.days.map((x) => [x.d, new Date(x.d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { weekday: 'long', timeZone: 'UTC' }),
           F.T(label[x.kind]), x.rec ? F.fmtTime(x.rec.check_in, state.tz) : '', x.rec && x.rec.check_out && !x.rec.last_in ? F.fmtTime(x.rec.check_out, state.tz) : '',
-          x.rec ? hm(x.worked) : '', x.late ? hm(x.late) : '', hm(last.sum.late), x.rec ? (x.rec.in_site || '') : '']);
-        rows.push([], [F.T('الإجمالي'), '', `${F.T('حضور')} ${last.sum.present} · ${F.T('غياب')} ${last.sum.absent} · ${F.T('إجازة')} ${last.sum.off}`, '', '', hm(last.sum.worked), hm(last.sum.late), hm(last.sum.late), '']);
+          x.rec ? hm(x.worked) : '', x.late ? hm(x.late) : '', x.rec ? (x.rec.in_site || '') : '']);
+        rows.push([], X.totalRow([F.T('الإجمالي'), '', `${F.T('حضور')} ${last.sum.present} · ${F.T('غياب')} ${last.sum.absent} · ${F.T('إجازة')} ${last.sum.off}`, '', '', hm(last.sum.worked), hm(last.sum.late), '']));
         X.download(`attendance_${(e.national_id || e.code || 'employee')}_${last.from}_${last.to}.xlsx`, [{ name: F.T('سجل الدوام'), rtl, rows,
-          headers: ['التاريخ', 'اليوم', 'الحالة', 'الحضور', 'الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'إجمالي التأخير (س:د)', 'الموقع'].map(F.T), widths: [13, 13, 28, 12, 12, 18, 16, 22, 26] }]);
+          headers: ['التاريخ', 'اليوم', 'الحالة', 'الحضور', 'الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'الموقع'].map(F.T), widths: [13, 13, 28, 12, 12, 18, 16, 26] }]);
       };
       fillMonths();
       load();
@@ -1697,7 +1698,7 @@
     const tols = Array.from(new Set([0, 5, 10, 15, 30, v.tol])).sort((a, b) => a - b);
     const monthLabel = (m) => new Date(m + '-15T12:00:00Z').toLocaleDateString(F.LOCALE, { month: 'long', year: 'numeric', timeZone: 'UTC' });
     F.sheet(`<h3 style="margin:0 0 4px">حصر المخالفات الشهري</h3>
-      <p class="tiny muted" style="margin:0 0 12px">بداية الدوام قبل موعده، ونهايته بعد موعده، والبصمة من السكن أو من داخل السيارة</p>
+      <p class="tiny muted" style="margin:0 0 12px">التأخير، وبداية الدوام قبل موعده، ونهايته بعد موعده، والبصمة من السكن أو من داخل السيارة</p>
       <div class="form-row">
         <label class="field"><span>الشهر</span><select class="input" id="vMonth">${months.map((m) => `<option value="${m}">${monthLabel(m)}</option>`).join('')}</select></label>
         <label class="field"><span>السماحية</span><select class="input" id="vTol">${tols.map((t) => `<option value="${t}" ${t === v.tol ? 'selected' : ''}>${t ? `${t} ${F.T('دقيقة')}` : F.T('بدون سماحية')}</option>`).join('')}</select></label>

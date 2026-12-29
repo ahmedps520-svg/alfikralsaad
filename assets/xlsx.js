@@ -66,11 +66,12 @@
         const ref = colName(ci) + (ri + 1);
         const c = r[ci];
         const v = textOf(c);
-        if (v === '' || v == null) { if (ri === 0) cells.push(`<c r="${ref}" s="1"/>`); continue; }
+        const st = r.total ? ' s="3"' : ''; // a total row (rows.push(totalRow([...]))) is shaded
+        if (v === '' || v == null) { if (ri === 0 || st) cells.push(`<c r="${ref}" s="${ri === 0 ? 1 : 3}"/>`); continue; }
         if (ri === 0) cells.push(`<c r="${ref}" t="inlineStr" s="1"><is><t xml:space="preserve">${esc(v)}</t></is></c>`);
         else if (c && typeof c === 'object' && c.url) { links.push({ ref, url: c.url }); cells.push(`<c r="${ref}" t="inlineStr" s="2"><is><t xml:space="preserve">${esc(v)}</t></is></c>`); }
-        else if (typeof v === 'number' && isFinite(v)) cells.push(`<c r="${ref}"><v>${v}</v></c>`);
-        else cells.push(`<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`);
+        else if (typeof v === 'number' && isFinite(v)) cells.push(`<c r="${ref}"${st}><v>${v}</v></c>`);
+        else cells.push(`<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`);
       }
       return `<row r="${ri + 1}"${ri === 0 ? ' ht="22" customHeight="1"' : ''}>${cells.join('')}</row>`;
     }).join('');
@@ -95,12 +96,13 @@
     // One font everywhere: Arial has Arabic and Latin letters, so names and numbers match in every
     // sheet and in the printed reports. Bold, black and 12pt so it stays readable on paper.
     `<fonts count="3">${['<color rgb="FF000000"/>', '<color rgb="FFFFFFFF"/>', '<color rgb="FF0F766E"/>'].map((c, i) => `<font><b/>${i === 2 ? '<u/>' : ''}<sz val="12"/>${c}<name val="Arial"/><family val="2"/></font>`).join('')}</fonts>` +
-    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+    '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDDEFEC"/><bgColor indexed="64"/></patternFill></fill></fills>' +
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+    '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
-    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>' +
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
+    '<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>' +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     '</styleSheet>';
 
@@ -227,5 +229,6 @@
     return parseCsv(new TextDecoder('utf-8').decode(buf));
   }
 
-  window.FikrXlsx = { build, download, read, parseCsv, saveBlob };
+  const totalRow = (cells) => Object.assign(cells, { total: true });
+  window.FikrXlsx = { totalRow, build, download, read, parseCsv, saveBlob };
 })();
