@@ -919,9 +919,16 @@
   }
   const shortDate = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { day: 'numeric', month: 'short', timeZone: 'UTC' });
   const absentKey = () => [state.recFrom, state.recTo, state.recEmp, state.recQ.trim()].join('|');
-  async function loadAbsent() {
+  let absentJob = null; // { key, job } — opening the list while the number is loading shares one request
+  function loadAbsent() {
     const key = absentKey();
-    if (state.absent && state.absent.key === key) return;
+    if (state.absent && state.absent.key === key) return Promise.resolve();
+    if (absentJob && absentJob.key === key) return absentJob.job;
+    const job = readAbsent(key).finally(() => { if (absentJob && absentJob.job === job) absentJob = null; });
+    absentJob = { key, job };
+    return job;
+  }
+  async function readAbsent(key) {
     const { from, to, capped } = absentRange();
     if (from > to) { state.absent = { key, from, to, capped, rows: [] }; return; }
     let all = [], before = null;
@@ -957,7 +964,7 @@
     const houseCount = days.filter((g) => g.housing).length;
     const audit = state.recAudit;
     const absentMode = audit === 'absent';
-    const ab = absentMode && state.absent && state.absent.key === absentKey() ? state.absent : null;
+    const ab = state.absent && state.absent.key === absentKey() ? state.absent : null;
     let shown = days.filter((g) => (audit === 'weak' ? g.weak : audit === 'missing' ? g.missingOut : audit === 'late' ? g.late : audit === 'housing' ? g.housing : true));
     if (audit === 'late') shown = shown.slice().sort((a, b) => (a.work_date === b.work_date ? b.late - a.late : a.work_date < b.work_date ? 1 : -1));
     const people = new Set(shown.map((g) => g.employee_id)).size;
@@ -1056,7 +1063,14 @@
     });
     document.querySelectorAll('[data-audit]').forEach((b) => b.onclick = () => { state.recAudit = b.dataset.audit; renderPrints(); });
     // The absent list needs every print in the range, so it is worked out on its own.
-    if (absentMode && !ab) loadAbsent().then(() => { if (state.tab === 'records' && state.recAudit === 'absent') renderPrints(); }, fail);
+    // Its number shows on the chip straight away, without opening the list.
+    if (!ab) {
+      loadAbsent().then(() => {
+        if (state.tab !== 'records' || !state.absent || state.absent.key !== absentKey()) return;
+        if (state.recAudit === 'absent') return renderPrints();
+        const n = $('[data-audit="absent"] b'); if (n) n.textContent = state.absent.rows.length;
+      }, (e) => { if (state.recAudit === 'absent') return fail(e); const n = $('[data-audit="absent"] b'); if (n) n.textContent = '—'; });
+    }
     // Employee search: asks the server (all dates in the range), a moment after typing stops.
     let typing = null;
     const rq = $('#rq');
@@ -1614,10 +1628,10 @@
         const label = { present: 'في الوقت', late: 'متأخر', absent: 'غائب', offwork: 'عمل في عطلة', off: 'إجازة أسبوعية' };
         const rows = last.days.map((x) => [x.d, new Date(x.d + 'T12:00:00Z').toLocaleDateString(F.LOCALE, { weekday: 'long', timeZone: 'UTC' }),
           F.T(label[x.kind]), x.rec ? F.fmtTime(x.rec.check_in, state.tz) : '', x.rec && x.rec.check_out && !x.rec.last_in ? F.fmtTime(x.rec.check_out, state.tz) : '',
-          x.rec ? hm(x.worked) : '', x.late ? hm(x.late) : '', x.rec ? (x.rec.in_site || '') : '']);
-        rows.push([], [F.T('الإجمالي'), '', `${F.T('حضور')} ${last.sum.present} · ${F.T('غياب')} ${last.sum.absent} · ${F.T('إجازة')} ${last.sum.off}`, '', '', hm(last.sum.worked), hm(last.sum.late), '']);
+          x.rec ? hm(x.worked) : '', x.late ? hm(x.late) : '', hm(last.sum.late), x.rec ? (x.rec.in_site || '') : '']);
+        rows.push([], [F.T('الإجمالي'), '', `${F.T('حضور')} ${last.sum.present} · ${F.T('غياب')} ${last.sum.absent} · ${F.T('إجازة')} ${last.sum.off}`, '', '', hm(last.sum.worked), hm(last.sum.late), hm(last.sum.late), '']);
         X.download(`attendance_${(e.national_id || e.code || 'employee')}_${last.from}_${last.to}.xlsx`, [{ name: F.T('سجل الدوام'), rtl, rows,
-          headers: ['التاريخ', 'اليوم', 'الحالة', 'الحضور', 'الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'الموقع'].map(F.T), widths: [12, 12, 14, 10, 10, 14, 13, 24] }]);
+          headers: ['التاريخ', 'اليوم', 'الحالة', 'الحضور', 'الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'إجمالي التأخير (س:د)', 'الموقع'].map(F.T), widths: [13, 13, 28, 12, 12, 18, 16, 22, 26] }]);
       };
       fillMonths();
       load();

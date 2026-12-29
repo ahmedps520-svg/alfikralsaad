@@ -55,7 +55,7 @@
     const rows = [sheet.headers].concat(sheet.rows);
     const nCols = sheet.headers.length;
     const widths = sheet.widths || sheet.headers.map((h, i) => {
-      let w = String(h).length + 4;
+      let w = String(h).length + 6;
       for (const r of sheet.rows) w = Math.max(w, String(textOf(r[i]) == null ? '' : textOf(r[i])).length + 2);
       return Math.min(48, Math.max(9, w));
     });
@@ -92,14 +92,15 @@
 
   const STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
-    // All text is bold, black and 12pt so it stays readable when printed.
-    '<fonts count="3"><font><b/><sz val="12"/><color rgb="FF000000"/><name val="Calibri"/></font><font><b/><sz val="12"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><u/><sz val="12"/><color rgb="FF0F766E"/><name val="Calibri"/></font></fonts>' +
+    // One font everywhere: Arial has Arabic and Latin letters, so names and numbers match in every
+    // sheet and in the printed reports. Bold, black and 12pt so it stays readable on paper.
+    `<fonts count="3">${['<color rgb="FF000000"/>', '<color rgb="FFFFFFFF"/>', '<color rgb="FF0F766E"/>'].map((c, i) => `<font><b/>${i === 2 ? '<u/>' : ''}<sz val="12"/>${c}<name val="Arial"/><family val="2"/></font>`).join('')}</fonts>` +
     '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill></fills>' +
     '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-    '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>' +
+    '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
     '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>' +
-    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf></cellXfs>' +
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
     '</styleSheet>';
 
