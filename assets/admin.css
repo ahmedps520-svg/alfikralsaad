@@ -203,6 +203,7 @@ td.num, th.num { display: table-cell; }
   .p-chip.out { border-color: #ea580c; color: #c2410c; }
   .p-bad { color: #dc2626; }
   #printArea .p-total td { background: #ddefec !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  #printArea .p-absent td { background: #fdeaea !important; color: #dc2626; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .p-off td { background: #f1f3f3; color: #555; }
   #printArea td.p-prints { line-height: 1.9; }
   .p-h2 { font-size: 13px; margin: 14px 0 0; break-after: avoid; }

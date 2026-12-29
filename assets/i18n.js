@@ -230,6 +230,8 @@
     'اضغط على شهر لعرض أيامه': 'Tap a month to see its days',
     'عمل في عطلة': 'Worked on a day off',
     'إجازة أسبوعية': 'Weekly day off',
+    'إجمالي الغياب والتأخير لكل موظف': 'Total absence and lateness per employee',
+    'إجمالي الغياب': 'Total absence',
     'إجمالي التأخير لكل موظف من أول الشهر': 'Total lateness per employee since the start of the month',
     'إجمالي التأخير لكل موظف': 'Total lateness per employee',
     'إجمالي الموظف': 'Employee total',
