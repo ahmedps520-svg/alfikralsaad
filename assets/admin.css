@@ -316,3 +316,6 @@ td.num, th.num { display: table-cell; }
 .viol-days > div { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.7; }
 .viol-days > div:last-child { border-bottom: 0; }
 .viol-days b { flex: none; min-width: 92px; }
+.viol-print { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); }
+.viol-print p { margin: 0 0 8px; }
+.viol-days .btn { width: 100%; margin-top: 8px; }

@@ -623,21 +623,38 @@
     ]);
     F.toast('تم تصدير الملف', 'ok');
   }
-  function printViolations(v) {
-    if (!v.days.length) return F.toast('لا توجد مخالفات في هذا الشهر', 'ok');
-    const cell = (n, m) => `<td class="num">${n ? n + (m ? ` (${hhmm(m)})` : '') : '—'}</td>`;
-    const th = (list) => `<thead><tr>${list.map((h) => `<th>${h}</th>`).join('')}</tr></thead>`;
-    printHtml(printHead('<span>حصر المخالفات الشهري</span>', [`<span>${monthLabel(v.month)}</span>`],
-      [kvText('تاريخ الطباعة', `<span class="num">${F.todayISO(A.state.tz)}</span>`), kvText('السماحية', `<span class="num">${v.tol}</span> <span>د</span>`), kvText('الموظفون المخالفون', `<span class="num">${v.people.length}</span>`)]) + `
-      <h2 class="p-h2">إجمالي الشهر</h2>
-      <table>${th(['#', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'أيام المخالفات', 'بداية قبل الموعد', 'نهاية بعد الموعد', 'بصمة من السكن', 'بصمة من السيارة', 'إجمالي المخالفات'])}<tbody>
-      ${v.people.map((p, i) => `<tr><td class="num">${i + 1}</td><td>${F.esc(p.e.name)}</td><td class="num">${F.esc(p.e.national_id || '')}</td><td>${F.esc(p.e.department || '—')}</td><td class="num">${p.days.length}</td>
-        ${cell(p.n.early, p.mins.early)}${cell(p.n.after, p.mins.after)}${cell(p.n.housing)}${cell(p.n.car)}<td class="num">${p.total}</td></tr>`).join('')}</tbody></table>
-      <h2 class="p-h2">الحصر اليومي</h2>
-      <table>${th(['#', 'التاريخ', 'يوم الأسبوع', 'الاسم', 'الدوام', 'أول حضور', 'آخر انصراف', 'قبل الموعد', 'بعد الموعد', 'السكن', 'السيارة'])}<tbody>
-      ${v.days.map((x, i) => `<tr><td class="num">${i + 1}</td><td class="num">${x.d}</td><td>${weekday(x.d)}</td><td>${F.esc(x.e.name)}</td><td class="num">${x.e.shift_start ? `${F.fmtHM(x.e.shift_start)} – ${F.fmtHM(x.e.shift_end)}` : '—'}</td>
-        <td class="num">${x.firstIn ? clock(x.firstIn.at) : '—'}</td><td class="num">${x.lastOut ? clock(x.lastOut.at) : '—'}</td><td class="num">${x.early ? hhmm(x.early) : '—'}</td><td class="num">${x.after ? hhmm(x.after) : '—'}</td>
-        <td>${x.place ? `<span class="p-bad">${F.esc(x.place.name)}</span>` : '—'}</td><td>${x.car ? '<span class="p-bad">نعم</span>' : '—'}</td></tr>`).join('')}</tbody></table>${printFoot()}`);
+  // Prints only what is chosen: kind = one violation or 'all', emp = one employee or all of them,
+  // part = 'total' (month total), 'daily' (day by day) or 'both'.
+  function printViolations(v, { kind = 'all', emp = null, part = 'both' } = {}) {
+    const kinds = VIOLATIONS.filter((k) => kind === 'all' || k.id === kind), all = kind === 'all';
+    const hit = (x) => (!emp || x.e.id === emp) && kinds.some((k) => x[k.id]);
+    const days = v.days.filter(hit);
+    const people = v.people.filter((p) => (!emp || p.e.id === emp) && kinds.some((k) => p.n[k.id]))
+      .map((p) => ({ ...p, count: kinds.reduce((t, k) => t + p.n[k.id], 0) }))
+      .sort((a, b) => b.count - a.count || String(a.e.name).localeCompare(String(b.e.name), 'ar'));
+    if (!days.length) return F.toast('لا توجد مخالفات في هذا الشهر', 'ok');
+    const one = emp && people[0].e;
+    const td = (x) => `<td class="num">${x}</td>`;
+    const table = (heads, rows) => `<table><thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+    const count = (p, k) => (p.n[k.id] ? p.n[k.id] + (p.mins[k.id] ? ` (${hhmm(p.mins[k.id])})` : '') : '—');
+    const totals = () => table(['#', 'الاسم', 'رقم الهوية / الإقامة', 'القسم', 'الدوام'].concat(all ? ['أيام المخالفات'] : [], kinds.map((k) => k.label), all ? ['إجمالي المخالفات'] : []),
+      people.map((p, i) => `<tr>${td(i + 1)}<td>${F.esc(p.e.name)}</td>${td(F.esc(p.e.national_id || ''))}<td>${F.esc(p.e.department || '—')}</td>${td(p.e.shift_start ? `${F.fmtHM(p.e.shift_start)} – ${F.fmtHM(p.e.shift_end)}` : '—')}
+        ${all ? td(p.days.length) : ''}${kinds.map((k) => td(count(p, k))).join('')}${all ? td(p.count) : ''}</tr>`));
+    const cell = {
+      early: (x) => td(x.early ? hhmm(x.early) : '—'), after: (x) => td(x.after ? hhmm(x.after) : '—'),
+      housing: (x) => `<td>${x.place ? `<span class="p-bad">${F.esc(x.place.name)}</span>` : '—'}</td>`, car: (x) => `<td>${x.car ? '<span class="p-bad">نعم</span>' : '—'}</td>`,
+    };
+    const daily = () => table(['#', 'التاريخ', 'يوم الأسبوع'].concat(one ? [] : ['الاسم'], ['الدوام', 'أول حضور', 'آخر انصراف'], kinds.map((k) => k.label)),
+      days.map((x, i) => `<tr>${td(i + 1)}${td(x.d)}<td>${weekday(x.d)}</td>${one ? '' : `<td>${F.esc(x.e.name)}</td>`}${td(x.e.shift_start ? `${F.fmtHM(x.e.shift_start)} – ${F.fmtHM(x.e.shift_end)}` : '—')}
+        ${td(x.firstIn ? clock(x.firstIn.at) : '—')}${td(x.lastOut ? clock(x.lastOut.at) : '—')}${kinds.map((k) => cell[k.id](x)).join('')}</tr>`));
+    const lines = [`<span>${monthLabel(v.month)}</span>`];
+    if (one) lines.push(kvText('الموظف', F.esc(one.name)));
+    if (!all) lines.push(kvText('المخالفة', `<span>${kinds[0].label}</span>`));
+    printHtml(printHead('<span>حصر المخالفات الشهري</span>', lines,
+      [kvText('تاريخ الطباعة', `<span class="num">${F.todayISO(A.state.tz)}</span>`), kvText('السماحية', `<span class="num">${v.tol}</span> <span>د</span>`)]
+        .concat(one ? [] : [kvText('الموظفون المخالفون', `<span class="num">${people.length}</span>`)], [kvText('عدد المخالفات', `<span class="num">${people.reduce((t, p) => t + p.count, 0)}</span>`)]))
+      + (part !== 'daily' ? `<h2 class="p-h2">إجمالي الشهر</h2>${totals()}` : '')
+      + (part !== 'total' ? `<h2 class="p-h2">الحصر اليومي</h2>${daily()}` : '') + printFoot());
   }
 
   A.reports = { VIOLATIONS, monthPunches, violations, violationText, exportViolations, printViolations, exportAttendance, exportPayroll, exportEmployees, importEmployees, printDaily, printPrints };

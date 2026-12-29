@@ -1702,7 +1702,9 @@
         <label class="field"><span>الشهر</span><select class="input" id="vMonth">${months.map((m) => `<option value="${m}">${monthLabel(m)}</option>`).join('')}</select></label>
         <label class="field"><span>السماحية</span><select class="input" id="vTol">${tols.map((t) => `<option value="${t}" ${t === v.tol ? 'selected' : ''}>${t ? `${t} ${F.T('دقيقة')}` : F.T('بدون سماحية')}</option>`).join('')}</select></label>
       </div>
-      <div class="report-btns two"><button class="btn ghost" id="vXlsx">${F.ICONS.download} تصدير Excel</button><button class="btn ghost" id="vPrint">${F.ICONS.printer} طباعة</button></div>
+      <div class="report-btns two"><button class="btn ghost" id="vXlsx">${F.ICONS.download} تصدير Excel</button><button class="btn ghost" id="vPrint">${F.ICONS.printer} طباعة المحصور</button></div>
+      <div id="vParts" class="viol-print" hidden><p class="tiny muted">يطبع النوع المختار فقط: <b id="vPicked"></b></p>
+        <div class="chips"><button class="chip" data-part="total">الإجمالي الشهري</button><button class="chip" data-part="daily">الحصر اليومي</button><button class="chip" data-part="both">الاثنين معاً</button></div></div>
       <div id="vBody" style="margin-top:12px"></div>
       <button class="btn ghost block" data-close style="margin-top:14px">إغلاق</button>`, (el) => {
       const body = $('#vBody', el), R = A.reports;
@@ -1727,15 +1729,19 @@
               <div class="meta"><div class="t">${F.esc(p.e.name)}</div>
                 <div class="flags">${K.filter((k) => p.n[k.id]).map((k) => `<span class="flag ${k.red ? 'house' : ''}"><span>${k.label}</span> <b class="num">${p.n[k.id]}</b>${p.mins[k.id] ? ` · <span class="num">${hm(p.mins[k.id])}</span>` : ''}</span>`).join('')}</div></div>
               <div class="day-total"><b class="num">${v.kind === 'all' ? p.total : p.n[v.kind]}</b><span class="tiny muted">مخالفة</span></div></div>
-            ${v.open === p.e.id ? `<div class="viol-days">${p.days.filter((x) => v.kind === 'all' || x[v.kind]).map((x) => `<div><b>${F.fmtDate(x.d)}</b><span>${R.violationText(x, v.kind)}</span></div>`).join('')}</div>` : ''}`).join('')}</div>`
+            ${v.open === p.e.id ? `<div class="viol-days">${p.days.filter((x) => v.kind === 'all' || x[v.kind]).map((x) => `<div><b>${F.fmtDate(x.d)}</b><span>${R.violationText(x, v.kind)}</span></div>`).join('')}
+                <button type="button" class="btn ghost sm" data-print-emp="${p.e.id}">${F.ICONS.printer} طباعة حصر هذا الموظف</button></div>` : ''}`).join('')}</div>`
             : '<div class="card empty" style="box-shadow:none"><div class="ico">✅</div>لا توجد مخالفات في هذا الشهر</div>'}`;
+        $('#vPicked', el).textContent = F.T((chips.find((c) => c[0] === v.kind) || chips[0])[1]);
+        body.querySelectorAll('[data-print-emp]').forEach((b) => b.onclick = () => R.printViolations(v.data, { kind: v.kind, emp: b.dataset.printEmp }));
         body.querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { v.kind = b.dataset.k; draw(); });
         body.querySelectorAll('[data-emp]').forEach((b) => b.onclick = () => { v.open = v.open === b.dataset.emp ? null : b.dataset.emp; draw(); });
       }
       $('#vMonth', el).onchange = (ev) => { v.month = ev.target.value; v.open = null; load(); };
       $('#vTol', el).onchange = (ev) => { v.tol = Number(ev.target.value); if (v.punches) compute(); };
       $('#vXlsx', el).onclick = () => { if (v.data) R.exportViolations(v.data); };
-      $('#vPrint', el).onclick = () => { if (v.data) R.printViolations(v.data); };
+      $('#vPrint', el).onclick = () => { const box = $('#vParts', el); box.hidden = !box.hidden; };
+      el.querySelectorAll('[data-part]').forEach((b) => b.onclick = () => { if (v.data) R.printViolations(v.data, { kind: v.kind, part: b.dataset.part }); });
       load();
     });
   }
