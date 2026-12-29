@@ -267,10 +267,11 @@
       if (!state.date) state.date = o.today;
       if (state.tab !== 'today') return; // the admin moved to another tab while this loaded
       renderToday();
+      checkCars();
       clearInterval(state.timer);
       state.timer = setInterval(async () => {
         if (state.tab !== 'today' || document.hidden || document.querySelector('.sheet')) return;
-        try { const o = await call('alfikr_admin_overview', { p_date: state.date }); state.overview = o; if (state.tab === 'today') renderToday(true); } catch (e) {}
+        try { const o = await call('alfikr_admin_overview', { p_date: state.date }); state.overview = o; if (state.tab === 'today') renderToday(true); checkCars(); } catch (e) {}
       }, 30000);
     } catch (e) { fail(e); }
   }
@@ -300,7 +301,7 @@
     const pct = total ? Math.round((present / total) * 100) : 0;
     const C = 2 * Math.PI * 48;
     const isToday = state.date === o.today;
-    const counts = { all: total, present, in: rows.filter((r) => r.last_in).length, late, absent, out, off, housing: rows.filter(rowHousing).length };
+    const counts = { all: total, present, in: rows.filter((r) => r.last_in).length, late, absent, out, off, housing: rows.filter(rowHousing).length, car: rows.filter((r) => r.car).length };
     const sites = Array.from(new Set(rows.map((r) => (r.in_site || '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'ar'));
     if (state.siteFilter && !sites.includes(state.siteFilter)) state.siteFilter = '';
 
@@ -313,6 +314,7 @@
       if (state.filter === 'absent' && b !== 'absent') return false;
       if (state.filter === 'off' && b !== 'off') return false;
       if (state.filter === 'housing' && !rowHousing(r)) return false;
+      if (state.filter === 'car' && !r.car) return false;
       if (state.filter === 'out' && b !== 'out') return false;
       if (!deptMatch(r, state.deptFilter)) return false;
       if (state.siteFilter && (r.in_site || '').trim() !== state.siteFilter) return false;
@@ -331,6 +333,7 @@
     const chips = [['all', 'الكل'], ['present', 'حاضر'], ['in', 'في العمل'], ['late', 'متأخر'], ['absent', 'غائب'], ['out', 'انصرف']]
       .concat(off ? [['off', 'إجازة أسبوعية']] : [])
       .concat(counts.housing ? [['housing', '🏠 من السكن']] : [])
+      .concat(counts.car ? [['car', '🚗 من السيارة']] : [])
       .map(([k, l]) => `<button class="chip ${state.filter === k ? 'active' : ''}" data-f="${k}">${l}<b>${counts[k]}</b></button>`).join('');
 
     const items = filtered.map((r, i) => {
@@ -340,11 +343,11 @@
       const smsOn = b === 'absent' && isToday && smsReady() && r.phone;
       const done = smsOn && state.reminded && state.reminded.has(r.id);
       const house = rowHousing(r);
-      return `<div class="item tap ${house ? 'housing' : ''}" data-id="${r.id}" style="animation-delay:${Math.min(i, 14) * 30}ms">
+      return `<div class="item tap ${house || r.car ? 'housing' : ''}" data-id="${r.id}" style="animation-delay:${Math.min(i, 14) * 30}ms">
         ${avatar(r)}
         <div class="meta"><div class="t">${F.esc(r.name)}</div>
           <div class="s">${r.in_site ? '📝 ' + F.esc(r.in_site) : F.esc(r.department || r.national_id || r.phone || '')}</div>
-          ${house ? `<div class="flags">${housingFlag(house)}</div>` : ''}</div>
+          ${house || r.car ? `<div class="flags">${housingFlag(house)}${carFlag(r.car)}</div>` : ''}</div>
         <div class="times">${r.check_in ? `حضور <b class="num">${F.fmtTime(r.check_in, tz)}</b><br>انصراف <b class="num">${r.last_in ? '—' : F.fmtTime(r.check_out, tz)}</b>` : `<span class="num">${F.fmtHM(r.shift_start)}</span>`}</div>
         ${smsOn ? `<button type="button" class="wa-btn sms-btn ${done ? 'done' : ''}" data-sms="${r.id}" data-stop aria-label="تذكير SMS" title="${done ? 'تم إرسال التذكير اليوم' : 'تذكير SMS'}">${done ? '✓' : 'SMS'}</button>` : ''}
         ${wa ? `<a class="wa-btn" href="${F.esc(wa)}" target="_blank" rel="noopener" data-stop aria-label="تذكير واتساب" title="تذكير واتساب">${F.ICONS.whatsapp}</a>` : ''}
@@ -477,15 +480,39 @@
   // One print as a card: live selfie, type, time, site, GPS accuracy and a map link.
   function printCard(p, withDate) {
     const tz = state.tz;
-    return `<div class="proof ${p.housing ? 'housing' : ''}">
+    return `<div class="proof ${p.housing || p.car ? 'housing' : ''}">
       ${p.photo_url ? `<a class="proof-img" href="${F.esc(p.photo_url)}" target="_blank" rel="noopener"><img src="${F.esc(p.photo_url)}" alt="${p.type === 'in' ? 'صورة الحضور' : 'صورة الانصراف'}" loading="lazy"></a>` : '<div class="proof-img"><span>لا توجد صورة</span></div>'}
       <div class="proof-meta">${typePill(p.type)} <span class="num bold">${F.fmtTime(p.at, tz)}</span>
         ${withDate ? `<div class="tiny muted">${F.fmtDate(p.work_date, { year: 'numeric' })}</div>` : ''}
         ${p.housing ? `<div class="house-note">${F.esc(housingText(p.housing))} <span>(${p.housing.metres} م)</span></div>` : ''}
+        ${p.car ? `<div class="house-note car-note">${CAR_TEXT}</div>` : ''}
+        ${p.photo_url ? `<button type="button" class="link-btn" data-car="${p.id}" data-to="${p.car ? 0 : 1}">${p.car ? 'ليست سيارة؟ إلغاء' : 'تحديد: داخل سيارة'}</button>` : ''}
         ${p.site ? `<div class="tiny muted">📝 <span>ملاحظة الموظف</span>: ${F.esc(p.site)}</div>` : ''}
         <div>${mapLink(p.lat, p.lng)}${p.accuracy != null ? ` <span class="tiny muted">±${p.accuracy} م</span>` : ''}</div>
       </div></div>`;
   }
+
+  // The admin can correct the automatic in-car answer on any photo.
+  document.addEventListener('click', async (ev) => {
+    const b = ev.target.closest && ev.target.closest('[data-car]');
+    if (!b) return;
+    b.disabled = true;
+    try {
+      const car = b.dataset.to === '1';
+      await call('alfikr_admin_car_save', { p_id: b.dataset.car, p_car: car });
+      (state.prints ? state.prints.items : []).forEach((p) => { if (p.id === b.dataset.car) p.car = car; });
+      const box = b.closest('.proof'), note = box.querySelector('.car-note');
+      if (note) note.remove();
+      b.dataset.to = car ? '0' : '1';
+      b.textContent = F.T(car ? 'ليست سيارة؟ إلغاء' : 'تحديد: داخل سيارة');
+      if (car) b.insertAdjacentHTML('beforebegin', `<div class="house-note car-note">${F.T(CAR_TEXT)}</div>`);
+      box.classList.toggle('housing', !!box.querySelector('.house-note'));
+      F.toast('تم الحفظ', 'ok');
+      if (state.tab === 'records') { const y = window.scrollY; renderPrints(); window.scrollTo({ top: y }); }
+      else if (state.tab === 'today') { state.overview = await call('alfikr_admin_overview', { p_date: state.date }); renderToday(true); }
+    } catch (e) { fail(e); }
+    b.disabled = false;
+  });
 
   // Day detail: every print of this employee on the chosen day.
   function dayDetail(r) {
@@ -493,6 +520,7 @@
     F.sheet(`<div class="row" style="margin-bottom:14px">${avatar(r)}
       <div style="flex:1"><h3 style="margin:0">${F.esc(r.name)}</h3><div class="muted small">${F.esc(r.job_title || '')} <span class="code-tag num">${F.esc(r.national_id || r.phone || r.code)}</span></div></div>${F.statusPill(r.check_in ? r.status : bucket(r))}</div>
       ${rowHousing(r) ? `<div class="house-banner">${F.esc(housingText(rowHousing(r)))}</div>` : ''}
+      ${r.car ? `<div class="house-banner">${CAR_TEXT}</div>` : ''}
       <div id="dayPrints">${r.check_in ? '<div class="proofs"><div class="skel" style="aspect-ratio:1"></div><div class="skel" style="aspect-ratio:1"></div></div>' : '<div class="card empty" style="box-shadow:none"><div class="ico">🕒</div>لم يسجّل حضوره في هذا اليوم</div>'}</div>
       <div class="card" style="box-shadow:none;margin-top:14px">
         <div class="kv"><span class="k">الدوام</span><span class="v num">${F.fmtHM(r.shift_start)} – ${F.fmtHM(r.shift_end)}</span></div>
@@ -845,6 +873,22 @@
   const housingText = (h) => (h ? `🏠 بصمة من ${h.name}` : '');
   const housingFlag = (h) => (h ? `<span class="flag house">${F.esc(housingText(h))}</span>` : '');
   const rowHousing = (r) => r.in_housing || r.out_housing || null;
+  // Selfies taken inside a car, found by assets/car-check.js in the background.
+  const CAR_TEXT = '🚗 بصمة من داخل السيارة';
+  const carFlag = (on) => (on ? `<span class="flag house">${CAR_TEXT}</span>` : '');
+  function checkCars() {
+    if (!window.FikrCar) return;
+    window.FikrCar.run(call, async (found) => {
+      if (!found || document.querySelector('.sheet')) return;
+      const y = window.scrollY;
+      if (state.tab === 'today') {
+        const o = await call('alfikr_admin_overview', { p_date: state.date });
+        if (state.tab === 'today' && o.date === state.date) { state.overview = o; renderToday(true); window.scrollTo({ top: y }); }
+      } else if (state.tab === 'records' && state.prints && state.prints.items.length <= 60 && document.activeElement !== $('#rq')) {
+        await loadRecords(false, true); window.scrollTo({ top: y });
+      }
+    }).catch((e) => console.warn('car check', e)); // extra information only: never blocks the page
+  }
   const isOffDay = (d) => new Set((state.list && state.list.settings.weekend_days) || []).has(new Date(d + 'T12:00:00Z').getUTCDay());
 
   const printQuery = (extra) => Object.assign({ p_from: state.recFrom || null, p_to: state.recTo || null, p_employee: state.recEmp || null, p_q: state.recQ.trim() || null, p_limit: 60 }, extra || {});
@@ -873,6 +917,7 @@
       g.weak = g.prints.some(isWeakGps);
       const hp = g.prints.find((p) => p.housing);
       g.housing = hp ? hp.housing : null;
+      g.car = g.prints.some((p) => p.car);
       const e = state.list && state.list.employees.find((x) => x.id === g.employee_id);
       g.late = g.firstIn && e && e.shift_start && !isOffDay(g.work_date) ? lateOf(g.firstIn.at, e.shift_start, Number(state.list.settings.grace_minutes) || 0) : 0;
       g.shift = e ? e.shift_start : null;
@@ -893,6 +938,7 @@
       if (seq !== printsSeq) return;
       state.prints = { items: res.items, next: res.next_before };
       if (state.tab === 'records') renderPrints();
+      checkCars();
     } catch (e) { fail(e); }
   }
   async function moreprints(btn) {
@@ -962,10 +1008,11 @@
     const weakCount = days.filter((g) => g.weak).length;
     const lateCount = days.filter((g) => g.late).length;
     const houseCount = days.filter((g) => g.housing).length;
+    const carCount = days.filter((g) => g.car).length;
     const audit = state.recAudit;
     const absentMode = audit === 'absent';
     const ab = state.absent && state.absent.key === absentKey() ? state.absent : null;
-    let shown = days.filter((g) => (audit === 'weak' ? g.weak : audit === 'missing' ? g.missingOut : audit === 'late' ? g.late : audit === 'housing' ? g.housing : true));
+    let shown = days.filter((g) => (audit === 'weak' ? g.weak : audit === 'missing' ? g.missingOut : audit === 'late' ? g.late : audit === 'housing' ? g.housing : audit === 'car' ? g.car : true));
     if (audit === 'late') shown = shown.slice().sort((a, b) => (a.work_date === b.work_date ? b.late - a.late : a.work_date < b.work_date ? 1 : -1));
     const people = new Set(shown.map((g) => g.employee_id)).size;
     const totalMins = shown.reduce((sum, g) => sum + g.minutes, 0);
@@ -988,10 +1035,10 @@
       const gap = g.work_date === lastDate ? '' : offLines(F.addDays(g.work_date, 1), lastDate ? F.addDays(lastDate, -1) : listTo);
       const head = gap + dayHead(g.work_date);
       const sites = Array.from(new Set(g.prints.map((p) => (p.site || '').trim()).filter(Boolean)));
-      const flags = housingFlag(g.housing)
+      const flags = housingFlag(g.housing) + carFlag(g.car)
         + (g.late ? `<span class="flag late">متأخر <b class="num">${hm(g.late)}</b> · <span>الدوام</span> ${F.fmtHM(g.shift, true)}</span>` : '')
         + (g.missingOut ? '<span class="flag">نسي الانصراف</span>' : '') + (g.weak ? '<span class="flag">GPS ضعيف</span>' : '');
-      return head + `<div class="item tap day-row ${g.housing ? 'housing' : ''}" data-day="${F.esc(g.key)}" style="animation-delay:${Math.min(i % 40, 14) * 25}ms">
+      return head + `<div class="item tap day-row ${g.housing || g.car ? 'housing' : ''}" data-day="${F.esc(g.key)}" style="animation-delay:${Math.min(i % 40, 14) * 25}ms">
         ${g.photo ? `<div class="avatar photo sq"><img src="${F.esc(g.photo)}" alt="" loading="lazy"></div>` : `<div class="avatar sq">${F.esc(F.initials(g.name))}</div>`}
         <div class="meta"><div class="t">${F.esc(g.name)}</div>
           <div class="pchips">${g.prints.map(printChip).join('')}</div>
@@ -1016,7 +1063,7 @@
         : `<div><div class="k">أيام العمل المعروضة</div><div class="v">${shown.length.toLocaleString(F.LOCALE)}${more && audit === 'all' ? '+' : ''}</div></div>
            <div><div class="k">الموظفون</div><div class="v">${people.toLocaleString(F.LOCALE)}</div></div>
            <div><div class="k">ساعات العمل</div><div class="v">${Math.round(totalMins / 60).toLocaleString(F.LOCALE)}</div></div>`;
-    const emptyText = absentMode ? 'لا يوجد غياب في هذه الفترة 🎉' : audit === 'late' ? 'لا يوجد متأخرون في هذه الفترة' : audit === 'housing' ? 'لا توجد بصمات من سكن الموظفين' : (state.recQ.trim() ? 'لا يوجد موظف بهذا البحث له بصمات في هذه الفترة' : 'لا توجد بصمات');
+    const emptyText = absentMode ? 'لا يوجد غياب في هذه الفترة 🎉' : audit === 'late' ? 'لا يوجد متأخرون في هذه الفترة' : audit === 'housing' ? 'لا توجد بصمات من سكن الموظفين' : audit === 'car' ? 'لا توجد بصمات من داخل السيارة' : (state.recQ.trim() ? 'لا يوجد موظف بهذا البحث له بصمات في هذه الفترة' : 'لا توجد بصمات');
     const list = absentMode
       ? (!ab ? skeleton() : ab.rows.length ? `<div class="list">${absentRows}</div>` : `<div class="card empty"><div class="ico">✅</div>${emptyText}</div>`)
       : (shown.length || tailOff ? `<div class="list">${rows}${tailOff}</div>` : `<div class="card empty"><div class="ico">🗂️</div>${emptyText}</div>`);
@@ -1039,6 +1086,7 @@
             <button class="btn ghost" id="rPayroll">${F.ICONS.chart} ملخص الرواتب</button>
             <button class="btn ghost" id="rPrint">${F.ICONS.printer} طباعة</button>
           </div>
+          <button class="btn soft-danger block" id="rViol" style="margin-top:10px">⚠️ حصر المخالفات الشهري</button>
         </div>
         <div class="search" style="margin-top:12px"><input class="input" id="rq" type="search" list="rqNames" placeholder="ابحث عن موظف بالاسم أو الهوية أو الجوال" value="${F.esc(state.recQ)}" autocomplete="off">${F.ICONS.search}
           <datalist id="rqNames">${state.list.employees.map((e) => `<option value="${F.esc(e.name)}">`).join('')}</datalist></div>
@@ -1047,6 +1095,7 @@
           ${chip('late', 'المتأخرين', lateCount + more)}
           ${chip('absent', 'الغياب', ab ? ab.rows.length : '…')}
           ${houseCount ? chip('housing', '🏠 من السكن', houseCount + more) : ''}
+          ${carCount ? chip('car', '🚗 من السيارة', carCount + more) : ''}
           ${chip('missing', 'نسي الانصراف', missingCount)}
           ${chip('weak', 'GPS ضعيف', weakCount)}
         </div>
@@ -1091,6 +1140,7 @@
     $('#rXlsx').onclick = (ev) => { readFilters(); A.reports.exportAttendance(ev.currentTarget); };
     $('#rPayroll').onclick = (ev) => { readFilters(); A.reports.exportPayroll(ev.currentTarget); };
     $('#rPrint').onclick = (ev) => { readFilters(); A.reports.printPrints(ev.currentTarget); };
+    $('#rViol').onclick = () => violationsSheet();
     const moreBtn = $('#morePrints'); if (moreBtn) moreBtn.onclick = () => moreprints(moreBtn);
     document.querySelectorAll('.day-row').forEach((it) => it.onclick = () => printDayDetail(shown.find((g) => g.key === it.dataset.day)));
     document.querySelectorAll('.absent-row').forEach((it) => it.onclick = () => { const e = state.list.employees.find((x) => x.id === it.dataset.emp); if (e) historySheet(e); });
@@ -1101,6 +1151,7 @@
       <div class="muted small">${F.fmtDate(g.work_date, { year: 'numeric' })} · <span class="num">${F.esc(g.national_id || g.phone || '')}</span></div></div>
       <div class="day-total"><b>${g.minutes ? F.fmtDuration(g.minutes * 60000) : '—'}</b><span class="tiny muted">مدة العمل</span></div></div>
       ${g.housing ? `<div class="house-banner">${F.esc(housingText(g.housing))}</div>` : ''}
+      ${g.car ? `<div class="house-banner">${CAR_TEXT}</div>` : ''}
       ${g.late ? `<div class="kv"><span class="k">التأخير</span><span class="v"><b class="num bad-text">${hm(g.late)}</b> <span class="tiny muted">(${F.T('الدوام')} ${F.fmtHM(g.shift, true)})</span></span></div>` : ''}
       <div class="proofs">${g.prints.map((p) => printCard(p)).join('')}</div>
       <button class="btn ghost block" data-close style="margin-top:14px">إغلاق</button>`);
@@ -1634,6 +1685,57 @@
           headers: ['التاريخ', 'اليوم', 'الحالة', 'الحضور', 'الانصراف', 'مدة العمل (س:د)', 'التأخير (س:د)', 'إجمالي التأخير (س:د)', 'الموقع'].map(F.T), widths: [13, 13, 28, 12, 12, 18, 16, 22, 26] }]);
       };
       fillMonths();
+      load();
+    });
+  }
+
+  /* ───────── VIOLATIONS: every month, day by day and in total ───────── */
+  function violationsSheet() {
+    const today = F.todayISO(state.tz), months = [];
+    for (let d = today.slice(0, 8) + '01', i = 0; i < 12; i++, d = F.addDays(d, -1).slice(0, 8) + '01') months.push(d.slice(0, 7));
+    const v = { month: months[0], tol: Number(state.list.settings.grace_minutes) || 0, kind: 'all', open: null, data: null };
+    const tols = Array.from(new Set([0, 5, 10, 15, 30, v.tol])).sort((a, b) => a - b);
+    const monthLabel = (m) => new Date(m + '-15T12:00:00Z').toLocaleDateString(F.LOCALE, { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    F.sheet(`<h3 style="margin:0 0 4px">حصر المخالفات الشهري</h3>
+      <p class="tiny muted" style="margin:0 0 12px">بداية الدوام قبل موعده، ونهايته بعد موعده، والبصمة من السكن أو من داخل السيارة</p>
+      <div class="form-row">
+        <label class="field"><span>الشهر</span><select class="input" id="vMonth">${months.map((m) => `<option value="${m}">${monthLabel(m)}</option>`).join('')}</select></label>
+        <label class="field"><span>السماحية</span><select class="input" id="vTol">${tols.map((t) => `<option value="${t}" ${t === v.tol ? 'selected' : ''}>${t ? `${t} ${F.T('دقيقة')}` : F.T('بدون سماحية')}</option>`).join('')}</select></label>
+      </div>
+      <div class="report-btns two"><button class="btn ghost" id="vXlsx">${F.ICONS.download} تصدير Excel</button><button class="btn ghost" id="vPrint">${F.ICONS.printer} طباعة</button></div>
+      <div id="vBody" style="margin-top:12px"></div>
+      <button class="btn ghost block" data-close style="margin-top:14px">إغلاق</button>`, (el) => {
+      const body = $('#vBody', el), R = A.reports;
+      let seq = 0;
+      async function load() {
+        const n = ++seq;
+        v.data = null; body.innerHTML = '<div class="skel" style="height:120px"></div>';
+        try {
+          const punches = await R.monthPunches(v.month);
+          if (n !== seq) return;
+          v.punches = punches; compute();
+        } catch (e) { if (n === seq) body.innerHTML = `<div class="card empty" style="box-shadow:none">${F.esc(F.errorText(e))}</div>`; }
+      }
+      const compute = () => { v.data = R.violations(v.punches, v.month, v.tol); draw(); };
+      function draw() {
+        const d = v.data, K = R.VIOLATIONS;
+        const people = d.people.filter((p) => v.kind === 'all' || p.n[v.kind]).sort((a, b) => (v.kind === 'all' ? b.total - a.total : b.n[v.kind] - a.n[v.kind]) || String(a.e.name).localeCompare(String(b.e.name), 'ar'));
+        const chips = [['all', 'الكل', d.people.reduce((t, p) => t + p.total, 0)]].concat(K.map((k) => [k.id, k.label, d.people.reduce((t, p) => t + p.n[k.id], 0)]));
+        body.innerHTML = `<div class="chips">${chips.map(([id, l, c]) => `<button class="chip ${v.kind === id ? 'active' : ''}" data-k="${id}">${l}<b>${c}</b></button>`).join('')}</div>
+          <p class="tiny muted" style="margin:10px 4px">الموظفون المخالفون: <b class="num">${people.length}</b></p>
+          ${people.length ? `<div class="list">${people.map((p) => `<div class="item tap" style="animation:none" data-emp="${p.e.id}"><div class="avatar sq">${F.esc(F.initials(p.e.name))}</div>
+              <div class="meta"><div class="t">${F.esc(p.e.name)}</div>
+                <div class="flags">${K.filter((k) => p.n[k.id]).map((k) => `<span class="flag ${k.red ? 'house' : ''}"><span>${k.label}</span> <b class="num">${p.n[k.id]}</b>${p.mins[k.id] ? ` · <span class="num">${hm(p.mins[k.id])}</span>` : ''}</span>`).join('')}</div></div>
+              <div class="day-total"><b class="num">${v.kind === 'all' ? p.total : p.n[v.kind]}</b><span class="tiny muted">مخالفة</span></div></div>
+            ${v.open === p.e.id ? `<div class="viol-days">${p.days.filter((x) => v.kind === 'all' || x[v.kind]).map((x) => `<div><b>${F.fmtDate(x.d)}</b><span>${R.violationText(x, v.kind)}</span></div>`).join('')}</div>` : ''}`).join('')}</div>`
+            : '<div class="card empty" style="box-shadow:none"><div class="ico">✅</div>لا توجد مخالفات في هذا الشهر</div>'}`;
+        body.querySelectorAll('[data-k]').forEach((b) => b.onclick = () => { v.kind = b.dataset.k; draw(); });
+        body.querySelectorAll('[data-emp]').forEach((b) => b.onclick = () => { v.open = v.open === b.dataset.emp ? null : b.dataset.emp; draw(); });
+      }
+      $('#vMonth', el).onchange = (ev) => { v.month = ev.target.value; v.open = null; load(); };
+      $('#vTol', el).onchange = (ev) => { v.tol = Number(ev.target.value); if (v.punches) compute(); };
+      $('#vXlsx', el).onclick = () => { if (v.data) R.exportViolations(v.data); };
+      $('#vPrint', el).onclick = () => { if (v.data) R.printViolations(v.data); };
       load();
     });
   }

@@ -204,6 +204,7 @@ td.num, th.num { display: table-cell; }
   .p-bad { color: #dc2626; }
   .p-off td { background: #f1f3f3; color: #555; }
   #printArea td.p-prints { line-height: 1.9; }
+  .p-h2 { font-size: 13px; margin: 14px 0 0; break-after: avoid; }
   .p-foot { display: flex; justify-content: space-between; gap: 40px; margin-top: 34px; break-inside: avoid; }
   .p-foot > div { width: 34%; }
   .p-foot i { display: block; margin-top: 30px; border-top: 1px solid #000; }
@@ -308,3 +309,10 @@ td.num, th.num { display: table-cell; }
 .house-row .icon-btn { grid-column: 2; grid-row: 1; margin-bottom: 14px; color: var(--bad); }
 
 .item.day-off { display: flex; justify-content: space-between; align-items: center; }
+
+/* ───── monthly violations ───── */
+.report-btns.two { grid-template-columns: 1fr 1fr; }
+.viol-days { padding: 4px 16px 12px; background: var(--surface-2); }
+.viol-days > div { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; line-height: 1.7; }
+.viol-days > div:last-child { border-bottom: 0; }
+.viol-days b { flex: none; min-width: 92px; }

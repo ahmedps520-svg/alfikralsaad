@@ -63,7 +63,8 @@ CREATE TABLE IF NOT EXISTS punches (
   at TEXT NOT NULL,
   lat REAL, lng REAL, accuracy REAL,
   site TEXT,
-  photo TEXT
+  photo TEXT,
+  car INTEGER -- selfie taken inside a car: 1 yes, 0 no, NULL not checked yet
 );
 CREATE INDEX IF NOT EXISTS punches_emp_idx ON punches (employee_id, at);
 CREATE INDEX IF NOT EXISTS punches_at_idx ON punches (at);
@@ -138,3 +139,5 @@ CREATE INDEX IF NOT EXISTS sms_log_emp_date_idx ON sms_log (employee_id, work_da
 
 -- Staff housing for the red "clocked in at the housing" flag: JSON [{name, lat, lng}] (100 m radius).
 -- ALTER TABLE settings ADD COLUMN housing TEXT;
+-- In-car check of each selfie (assets/car-check.js):
+-- ALTER TABLE punches ADD COLUMN car INTEGER;

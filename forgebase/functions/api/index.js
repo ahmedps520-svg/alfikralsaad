@@ -586,7 +586,7 @@ async function recordOut(db, r, withPhotos = true, housing = []) {
 async function punchOut(db, p, emp, withPhoto = true, housing = []) {
   return {
     id: p.id, type: p.type, at: p.at, work_date: p.work_date, lat: p.lat, lng: p.lng, accuracy: p.accuracy, site: p.site,
-    housing: housingAt(housing, p.lat, p.lng),
+    housing: housingAt(housing, p.lat, p.lng), car: Number(p.car) === 1, car_checked: p.car != null,
     photo_url: withPhoto ? await db.signed('selfies', p.photo) : null,
     employee_id: p.employee_id, name: emp ? emp.name : '—', phone: emp ? emp.phone : null,
     national_id: emp ? emp.national_id || null : null,
@@ -1099,10 +1099,12 @@ const actions = {
     const [, s] = await Promise.all([requireAdmin(db, a.p_token), settings(db)]);
     const today = localParts(s.timezone).date;
     const date = validDate(a.p_date) ? a.p_date : today;
-    const [emps, att] = await Promise.all([
+    const [emps, att, cars] = await Promise.all([
       db.select('employees', 'active=eq.1&select=*'),
       db.select('attendance', `work_date=gte.${addDays(date, -6)}&work_date=lte.${date}&select=*`),
+      db.select('punches', `work_date=eq.${date}&car=eq.1&select=employee_id`),
     ]);
+    const inCar = new Set(cars.map((p) => p.employee_id));
     const active = new Set(emps.map((e) => e.id));
     const rows = await Promise.all(emps.map(async (e) => {
       const r = att.find((x) => x.employee_id === e.id && x.work_date === date);
@@ -1110,6 +1112,7 @@ const actions = {
         id: e.id, code: e.code, name: e.name, national_id: e.national_id || null, phone: e.phone, department: e.department, job_title: e.job_title,
         shift_start: e.shift_start, shift_end: e.shift_end, status: r ? r.status : 'absent',
         ...(r ? await recordOut(db, r, true, housingList(s)) : { attendance_id: null, check_in: null, check_out: null }),
+        car: inCar.has(e.id),
       };
     }));
     rows.sort((x, y) => (x.check_in && y.check_in ? x.check_in.localeCompare(y.check_in) : x.check_in ? -1 : y.check_in ? 1 : x.name.localeCompare(y.name, 'ar')));
@@ -1274,6 +1277,33 @@ const actions = {
     const housing = housingList(s);
     const items = await Promise.all(prints.map((p) => punchOut(db, p, emps.find((e) => e.id === p.employee_id), withPhotos, housing)));
     return { items, next_before: prints.length === limit ? prints[prints.length - 1].at : null };
+  },
+
+  // Selfies taken inside a car. The dashboard looks at each new photo in the admin's browser
+  // (assets/car-check.js) and saves only the answer: punches.car = 1 car, 0 not, NULL not checked yet.
+  async admin_car_pending(db, a) {
+    await requireAdmin(db, a.p_token);
+    const limit = Math.min(100, Math.max(1, Math.round(Number(a.p_limit) || 40)));
+    const rows = await db.select('punches', `car=is.null&photo=not.is.null&select=id,photo&order=at.desc&limit=${limit}`);
+    return { items: await Promise.all(rows.map(async (p) => ({ id: p.id, photo_url: await db.signed('selfies', p.photo) }))) };
+  },
+  // p_items: [{id, car}] from the automatic check (never replaces an answer already saved),
+  // or p_id + p_car when the admin corrects one print.
+  async admin_car_save(db, a) {
+    await requireAdmin(db, a.p_token);
+    if (a.p_id) {
+      const rows = await db.update('punches', `id=eq.${q(String(a.p_id))}`, { car: a.p_car ? 1 : 0 });
+      if (!rows.length) throw new Fail('not_found', 404);
+      return { ok: true };
+    }
+    if (!Array.isArray(a.p_items) || a.p_items.length > 100) throw new Fail('missing_fields');
+    for (const car of [1, 0]) {
+      const ids = a.p_items.filter((x) => x && x.id && (x.car ? 1 : 0) === car).map((x) => String(x.id).replace(/[^\w-]/g, ''));
+      for (let i = 0; i < ids.length; i += 90) {
+        await db.update('punches', `id=in.(${ids.slice(i, i + 90).map((x) => `"${x}"`).join(',')})&car=is.null`, { car });
+      }
+    }
+    return { ok: true };
   },
 
   // All uploaded safety papers (newest first). Page with p_before (the last created_at seen).

@@ -142,17 +142,16 @@ function cors(req, env, res) {
   const origin = req.headers.get('origin');
   const allowed = String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
   const h = new Headers(res.headers);
-  if (origin && allowed.includes(origin)) {
-    h.set('access-control-allow-origin', origin);
-    h.set('vary', 'Origin');
-  }
+  h.set('vary', 'Origin');
+  if (origin && allowed.includes(origin)) h.set('access-control-allow-origin', origin);
   return new Response(res.body, { status: res.status, headers: h });
 }
 
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    if (url.pathname.startsWith('/files/') && req.method === 'GET') return serveFile(req, env, url);
+    // the dashboard also reads selfies with fetch() for the in-car check, so files carry the CORS header too
+    if (url.pathname.startsWith('/files/') && req.method === 'GET') return cors(req, env, await serveFile(req, env, url));
     if (url.pathname === '/functions/v1/api' || url.pathname === '/api') {
       if (req.method === 'OPTIONS') {
         return cors(req, env, new Response(null, { status: 204, headers: {
